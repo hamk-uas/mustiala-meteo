@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mustiala Open Weather Archive &amp; Dashboard</title>
+  <link rel="stylesheet" href="./styles.css" />
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js" defer></script>
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <div>
+        <h1>Mustiala Weather Station</h1>
+        <p class="subtitle">
+          Outdoor Agricultural Weather Archive · Mustiala, Tammela, Finland
+          <span class="coords">(60.8191° N, 23.7716° E · 117 m)</span>
+        </p>
+      </div>
+      <div class="status-block">
+        <div class="updated-row">
+          <span class="status-label">Last updated:</span>
+          <strong id="last-updated-time">Loading…</strong>
+        </div>
+        <span id="stale-badge" class="badge badge-warn hidden">
+          ⚠ Data older than 2 hours
+        </span>
+        <div id="battery-row" class="battery-row" aria-label="Outdoor sensor battery status"></div>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <div id="error-banner" class="error-banner hidden" role="alert"></div>
+
+    <!-- Live KPI Cards -->
+    <section class="kpi-grid" aria-label="Current outdoor conditions">
+      <article class="kpi-card">
+        <span class="kpi-label">Temperature</span>
+        <div class="kpi-value" id="kpi-temp">—</div>
+        <span class="kpi-sub" id="kpi-temp-sub">Outdoor sensor</span>
+      </article>
+      <article class="kpi-card">
+        <span class="kpi-label">Relative Humidity</span>
+        <div class="kpi-value" id="kpi-humidity">—</div>
+        <span class="kpi-sub">Outdoor air</span>
+      </article>
+      <article class="kpi-card">
+        <span class="kpi-label">Rainfall (24h)</span>
+        <div class="kpi-value" id="kpi-rain-24h">—</div>
+        <span class="kpi-sub" id="kpi-rain-sub">1h: — · Live: —</span>
+      </article>
+      <article class="kpi-card">
+        <span class="kpi-label">Wind &amp; Gusts</span>
+        <div class="kpi-value wind-value">
+          <span id="kpi-wind">—</span>
+          <span id="kpi-wind-arrow" class="wind-arrow" title="Wind direction" aria-hidden="true">↑</span>
+        </div>
+        <span class="kpi-sub" id="kpi-wind-sub">Gust: — · Dir: —</span>
+      </article>
+      <article class="kpi-card">
+        <span class="kpi-label">Air Pressure</span>
+        <div class="kpi-value" id="kpi-pressure">—</div>
+        <span class="kpi-sub">Sea-level (hPa)</span>
+      </article>
+    </section>
+
+    <!-- Range Selector & Controls -->
+    <section class="controls-bar" aria-label="Time range controls">
+      <div class="range-group" id="range-buttons" role="group" aria-label="Select time range">
+        <button type="button" class="range-btn active" data-range="72h">Last 72h</button>
+        <button type="button" class="range-btn" data-range="30d">Last 30 days</button>
+        <button type="button" class="range-btn" data-range="current-year">Current Year</button>
+      </div>
+      <div class="controls-right">
+        <label class="toggle-label">
+          <input type="checkbox" id="toggle-thresholds" checked />
+          Show agronomic thresholds (+5 °C, 0 °C, 3 m/s)
+        </label>
+        <span id="range-meta" class="range-meta">Loading…</span>
+      </div>
+    </section>
+
+    <!-- Charts Grid -->
+    <section class="charts-grid" aria-label="Weather time series charts">
+      <article class="chart-card">
+        <div class="chart-header">
+          <h2>Temperature &amp; Relative Humidity</h2>
+          <span class="chart-hint">°C (left) · % RH (right)</span>
+        </div>
+        <div class="chart-wrap">
+          <canvas id="chart-temp-humidity"></canvas>
+        </div>
+      </article>
+
+      <article class="chart-card">
+        <div class="chart-header">
+          <h2>Hourly &amp; Cumulative Rainfall</h2>
+          <span class="chart-hint">Hourly mm (bars) · Cumulative mm (line)</span>
+        </div>
+        <div class="chart-wrap">
+          <canvas id="chart-rain"></canvas>
+        </div>
+      </article>
+
+      <article class="chart-card">
+        <div class="chart-header">
+          <h2>Wind Speed &amp; Gusts</h2>
+          <span class="chart-hint">m/s · 3 m/s spraying guideline</span>
+        </div>
+        <div class="chart-wrap">
+          <canvas id="chart-wind"></canvas>
+        </div>
+      </article>
+
+      <article class="chart-card">
+        <div class="chart-header">
+          <h2>Barometric Pressure</h2>
+          <span class="chart-hint">Sea-level hPa</span>
+        </div>
+        <div class="chart-wrap">
+          <canvas id="chart-pressure"></canvas>
+        </div>
+      </article>
+    </section>
+
+    <!-- Open Data Downloads & Python Snippet -->
+    <section class="data-panel" aria-label="Direct data downloads and Python usage">
+      <div class="data-panel-col">
+        <h2>Open Data Downloads</h2>
+        <p class="panel-desc">
+          Hourly outdoor observations in Zstd-compressed Apache Parquet (WMO UTC hour-ending timestamps, matching FMI <code>PT1H</code>).
+        </p>
+        <ul id="download-list" class="download-list">
+          <li>Loading archive manifest…</li>
+        </ul>
+      </div>
+      <div class="data-panel-col">
+        <div class="snippet-header">
+          <h2>Python / Google Colab Quickstart</h2>
+          <button type="button" id="copy-snippet-btn" class="copy-btn">Copy snippet</button>
+        </div>
+        <pre class="code-block"><code id="python-snippet">import pandas as pd
+df = pd.read_parquet("./data/hourly_2026.parquet")
+print(df.tail())</code></pre>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <h3>Data Quality &amp; Measurement Notes</h3>
+      <ul class="caveats-list">
+        <li><strong>Winter precipitation:</strong> The Netatmo rain gauge is unheated and does not accurately measure snow or frozen precipitation.</li>
+        <li><strong>Wind exposure:</strong> The wind gauge is in a partially sheltered farm setting and typically reads lower than open-field 10 m WMO stations.</li>
+        <li><strong>Daytime sun exposure:</strong> Strong summer midday sunlight may cause slight warm bias on daytime temperature readings.</li>
+        <li><strong>Outdoor-only policy:</strong> Indoor coffee-room base-station sensors (temperature, humidity, CO₂, noise) are strictly excluded; only sea-level barometric pressure is collected from the base unit.</li>
+        <li><strong>Timestamps:</strong> Archive files store UTC hour-ending timestamps (<code>HH+1:00</code>); charts above display local <code>Europe/Helsinki</code> time.</li>
+      </ul>
+    </div>
+  </footer>
+</body>
+</html>
