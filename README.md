@@ -45,7 +45,7 @@ Once deployed to GitHub Pages, read any yearly Parquet file directly with `panda
 ```python
 import pandas as pd
 
-url = "https://<org-or-user>.github.io/<repo>/data/hourly_2026.parquet"
+url = "https://hamk-uas.github.io/mustiala-meteo/data/hourly_2026.parquet"
 df = pd.read_parquet(url)
 
 # Convert UTC hour-ending timestamps to local Finland time if desired
@@ -58,7 +58,7 @@ To inspect available years and station metadata programmatically:
 ```python
 import requests
 
-manifest = requests.get("https://<org-or-user>.github.io/<repo>/data/manifest.json").json()
+manifest = requests.get("https://hamk-uas.github.io/mustiala-meteo/data/manifest.json").json()
 for f in manifest["files"]:
     print(f["year"], f["path"], f["rows"], "rows")
 ```

@@ -1,0 +1,126 @@
+name: Sync Mustiala Netatmo Data
+
+on:
+  schedule:
+    # Run hourly at an off-peak minute
+    - cron: "17 * * * *"
+  workflow_dispatch:
+    inputs:
+      full_backfill:
+        description: "Rebuild entire archive from 2024-04-26 (full backfill)"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+# Strictly serialize runs so OAuth2 refresh-token rotation can never race
+concurrency:
+  group: netatmo-sync
+  cancel-in-progress: false
+
+jobs:
+  sync-and-deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: "scripts/requirements.txt"
+
+      - name: Install Python dependencies
+        run: pip install -r scripts/requirements.txt
+
+      # Step 1: Rotate OAuth2 token FIRST and persist immediately before any data fetch
+      - name: Refresh Netatmo OAuth2 token
+        id: refresh
+        env:
+          NETATMO_CLIENT_ID: ${{ secrets.NETATMO_CLIENT_ID }}
+          NETATMO_CLIENT_SECRET: ${{ secrets.NETATMO_CLIENT_SECRET }}
+          NETATMO_REFRESH_TOKEN: ${{ secrets.NETATMO_REFRESH_TOKEN }}
+        run: python scripts/sync_netatmo.py --refresh-only
+
+      - name: Persist rotated refresh token to GitHub Actions Secrets
+        env:
+          GH_TOKEN: ${{ secrets.GH_SECRETS_PAT }}
+          NEW_REFRESH_TOKEN: ${{ steps.refresh.outputs.refresh_token }}
+        run: |
+          if [ -z "$NEW_REFRESH_TOKEN" ]; then
+            echo "Error: refresh step did not produce a refresh_token." >&2
+            exit 1
+          fi
+          printf '%s' "$NEW_REFRESH_TOKEN" | gh secret set NETATMO_REFRESH_TOKEN --repo "${{ github.repository }}"
+
+      # Load existing Parquet archive from orphan `data` branch (if it exists)
+      - name: Restore existing archive from data branch
+        run: |
+          mkdir -p data
+          if git ls-remote --exit-code --heads origin data >/dev/null 2>&1; then
+            git fetch --depth=1 origin data
+            git archive FETCH_HEAD | tar -x -C data
+            echo "Restored existing files from data branch:"
+            ls -lh data
+          else
+            echo "No existing data branch found; starting fresh archive."
+          fi
+
+      # Step 2: Fetch outdoor weather data & update Parquet + JSON
+      - name: Sync Mustiala outdoor weather data
+        env:
+          NETATMO_ACCESS_TOKEN: ${{ steps.refresh.outputs.access_token }}
+          FULL_BACKFILL: ${{ inputs.full_backfill }}
+        run: |
+          if [ "$FULL_BACKFILL" = "true" ]; then
+            python scripts/sync_netatmo.py --sync --backfill --data-dir data
+          else
+            python scripts/sync_netatmo.py --sync --data-dir data
+          fi
+          ls -lh data
+
+      # Step 3: Atomic force-push of single-commit orphan `data` branch (zero git bloat)
+      - name: Publish single-commit orphan data branch
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TMP_REPO="$(mktemp -d)"
+          cp -r data/. "$TMP_REPO/"
+          cd "$TMP_REPO"
+          git init -b data
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Update Mustiala weather archive ($(date -u +%Y-%m-%dT%H:%M:%SZ))"
+          git push --force "https://x-access-token:${GITHUB_TOKEN}@github.com/${{ github.repository }}.git" data:data
+          rm -rf "$TMP_REPO"
+
+      # Step 4: Assemble static site + data and deploy GitHub Pages
+      - name: Assemble GitHub Pages artifact
+        run: |
+          rm -rf _site
+          mkdir -p _site/data
+          cp -r site/. _site/
+          cp -r data/. _site/data/
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
