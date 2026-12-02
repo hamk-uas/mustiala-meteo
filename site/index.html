@@ -64,6 +64,11 @@
         <div class="kpi-value" id="kpi-pressure">—</div>
         <span class="kpi-sub">Sea-level (hPa)</span>
       </article>
+      <article class="kpi-card kpi-card-accent">
+        <span class="kpi-label" id="kpi-gdd-label">Cumulative GDD</span>
+        <div class="kpi-value" id="kpi-gdd">—</div>
+        <span class="kpi-sub" id="kpi-gdd-sub">Base +5 °C · loading…</span>
+      </article>
     </section>
 
     <!-- Range Selector & Controls -->
@@ -71,7 +76,6 @@
       <div class="range-group" id="range-buttons" role="group" aria-label="Select time range">
         <button type="button" class="range-btn active" data-range="72h">Last 72h</button>
         <button type="button" class="range-btn" data-range="30d">Last 30 days</button>
-        <button type="button" class="range-btn" data-range="current-year">Current Year</button>
       </div>
       <div class="controls-right">
         <label class="toggle-label">
@@ -87,7 +91,7 @@
       <article class="chart-card">
         <div class="chart-header">
           <h2>Temperature &amp; Relative Humidity</h2>
-          <span class="chart-hint">°C (left) · % RH (right)</span>
+          <span class="chart-hint" id="hint-temp">°C (left) · % RH (right)</span>
         </div>
         <div class="chart-wrap">
           <canvas id="chart-temp-humidity"></canvas>
@@ -96,8 +100,8 @@
 
       <article class="chart-card">
         <div class="chart-header">
-          <h2>Hourly &amp; Cumulative Rainfall</h2>
-          <span class="chart-hint">Hourly mm (bars) · Cumulative mm (line)</span>
+          <h2 id="title-rain">Hourly &amp; Cumulative Rainfall</h2>
+          <span class="chart-hint" id="hint-rain">Hourly mm (bars) · Cumulative mm (line)</span>
         </div>
         <div class="chart-wrap">
           <canvas id="chart-rain"></canvas>
@@ -107,7 +111,7 @@
       <article class="chart-card">
         <div class="chart-header">
           <h2>Wind Speed &amp; Gusts</h2>
-          <span class="chart-hint">m/s · 3 m/s spraying guideline</span>
+          <span class="chart-hint" id="hint-wind">m/s · 3 m/s spraying guideline</span>
         </div>
         <div class="chart-wrap">
           <canvas id="chart-wind"></canvas>
@@ -117,10 +121,20 @@
       <article class="chart-card">
         <div class="chart-header">
           <h2>Barometric Pressure</h2>
-          <span class="chart-hint">Sea-level hPa</span>
+          <span class="chart-hint" id="hint-pressure">Sea-level hPa</span>
         </div>
         <div class="chart-wrap">
           <canvas id="chart-pressure"></canvas>
+        </div>
+      </article>
+
+      <article class="chart-card chart-card-wide">
+        <div class="chart-header">
+          <h2 id="title-gdd">Cumulative Growing Degree Days (Base +5 °C)</h2>
+          <span class="chart-hint" id="hint-gdd">Daily Σ max(0, T<sub>mean</sub> − 5 °C) · °Cd</span>
+        </div>
+        <div class="chart-wrap chart-wrap-gdd">
+          <canvas id="chart-gdd"></canvas>
         </div>
       </article>
     </section>

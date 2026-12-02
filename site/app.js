@@ -3,19 +3,32 @@ import { compressors } from "https://cdn.jsdelivr.net/npm/hyparquet-compressors@
 
 const HELSINKI_TZ = "Europe/Helsinki";
 const STALE_THRESHOLD_MS = 2 * 60 * 60 * 1000;
+const GDD_BASE_C = 5.0;
 
 const state = {
   manifest: null,
   latest: null,
+  latestYear: null,
   activeRange: "72h",
   showThresholds: true,
   parquetCache: new Map(), // year -> normalized row[]
   charts: {},
 };
 
+const helsinkiDateKeyFmt = new Intl.DateTimeFormat("sv-SE", {
+  timeZone: HELSINKI_TZ,
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+
 // ---------------------------------------------------------------------------
 // Formatting Helpers
 // ---------------------------------------------------------------------------
+function toHelsinkiDateKey(dateObj) {
+  return helsinkiDateKeyFmt.format(dateObj); // YYYY-MM-DD in Europe/Helsinki
+}
+
 function formatHelsinkiDateTime(dateInput) {
   if (!dateInput) return "—";
   const d = dateInput instanceof Date ? dateInput : new Date(dateInput);
@@ -46,6 +59,38 @@ function formatAxisLabel(dateObj, spanDays) {
     month: "short",
     day: "numeric",
   }).format(dateObj);
+}
+
+const MONTH_SHORT = [
+  "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+  "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
+
+function formatDayKeyLabel(dateKey) {
+  const [y, m, d] = dateKey.split("-").map(Number);
+  return `${d} ${MONTH_SHORT[m - 1]} ${y}`;
+}
+
+function enumerateYearDateKeys(year) {
+  const keys = [];
+  const dt = new Date(Date.UTC(year, 0, 1));
+  while (dt.getUTCFullYear() === year) {
+    const m = String(dt.getUTCMonth() + 1).padStart(2, "0");
+    const d = String(dt.getUTCDate()).padStart(2, "0");
+    keys.push(`${year}-${m}-${d}`);
+    dt.setUTCDate(dt.getUTCDate() + 1);
+  }
+  return keys;
+}
+
+function getMonthStartIndices(dateKeys) {
+  const indices = [];
+  for (let i = 0; i < dateKeys.length; i += 1) {
+    if (dateKeys[i].endsWith("-01")) {
+      indices.push(i);
+    }
+  }
+  return indices;
 }
 
 function fmtNum(val, decimals = 1, unit = "") {
@@ -108,9 +153,27 @@ const referenceLinesPlugin = {
       if (line.label) {
         ctx.setLineDash([]);
         ctx.font = "600 11px system-ui, sans-serif";
+        const padX = 5;
+        const padY = 2;
+        const textW = ctx.measureText(line.label).width;
+        const boxW = textW + padX * 2;
+        const boxH = 16;
+        const boxX = chartArea.right - boxW - 6;
+        const boxY = Math.max(chartArea.top + 2, yPos - boxH - 2);
+
+        ctx.fillStyle = "rgba(255, 255, 255, 0.88)";
+        ctx.beginPath();
+        if (typeof ctx.roundRect === "function") {
+          ctx.roundRect(boxX, boxY, boxW, boxH, 4);
+        } else {
+          ctx.rect(boxX, boxY, boxW, boxH);
+        }
+        ctx.fill();
+
         ctx.fillStyle = line.color || "#475569";
         ctx.textAlign = "right";
-        ctx.fillText(line.label, chartArea.right - 6, yPos - 4);
+        ctx.textBaseline = "middle";
+        ctx.fillText(line.label, boxX + boxW - padX, boxY + boxH / 2 + padY * 0.1);
       }
     }
     ctx.restore();
@@ -263,19 +326,243 @@ function renderHeaderAndKpis(latest) {
 
 function renderRangeButtons(manifest) {
   const container = document.getElementById("range-buttons");
-  // Remove any previously injected year buttons
   container.querySelectorAll("[data-year-btn]").forEach((btn) => btn.remove());
 
   const files = [...(manifest?.files || [])].sort((a, b) => a.year - b.year);
+  state.latestYear = files.length ? files[files.length - 1].year : null;
+
   for (const f of files) {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "range-btn";
     btn.dataset.range = String(f.year);
     btn.dataset.yearBtn = "true";
-    btn.textContent = String(f.year);
+    btn.textContent = f.year === state.latestYear ? `${f.year} (YTD)` : String(f.year);
     container.appendChild(btn);
   }
+}
+
+function renderGddKpi(gddSummary) {
+  if (!gddSummary) return;
+  const labelEl = document.getElementById("kpi-gdd-label");
+  const valEl = document.getElementById("kpi-gdd");
+  const subEl = document.getElementById("kpi-gdd-sub");
+
+  labelEl.textContent = `Cumulative GDD (${gddSummary.year})`;
+  valEl.textContent = `${Math.round(gddSummary.cumulative_gdd).toLocaleString()} °Cd`;
+  subEl.textContent = `Base +${gddSummary.base_c} °C · ${gddSummary.growing_days} growing days`;
+}
+
+// ---------------------------------------------------------------------------
+// Daily & Fixed-Range Aggregation (GDD, Rain, Min/Max Temp, Full-Year Grid)
+// ---------------------------------------------------------------------------
+function aggregateDailyForYear(rows, year) {
+  const byDay = new Map();
+  for (const r of rows) {
+    const key = toHelsinkiDateKey(r.timestamp_utc);
+    if (!key.startsWith(`${year}-`)) continue;
+    let bucket = byDay.get(key);
+    if (!bucket) {
+      bucket = {
+        dateKey: key,
+        tempSum: 0,
+        tempCount: 0,
+        tempMin: Infinity,
+        tempMax: -Infinity,
+        humSum: 0,
+        humCount: 0,
+        rainSum: 0,
+        rainCount: 0,
+        windSum: 0,
+        windCount: 0,
+        gustMax: -Infinity,
+        presSum: 0,
+        presCount: 0,
+      };
+      byDay.set(key, bucket);
+    }
+    if (r.temp_c !== null) {
+      bucket.tempSum += r.temp_c;
+      bucket.tempCount += 1;
+      if (r.temp_c < bucket.tempMin) bucket.tempMin = r.temp_c;
+      if (r.temp_c > bucket.tempMax) bucket.tempMax = r.temp_c;
+    }
+    if (r.humidity_pct !== null) {
+      bucket.humSum += r.humidity_pct;
+      bucket.humCount += 1;
+    }
+    if (r.rain_mm !== null) {
+      bucket.rainSum += r.rain_mm;
+      bucket.rainCount += 1;
+    }
+    if (r.wind_ms !== null) {
+      bucket.windSum += r.wind_ms;
+      bucket.windCount += 1;
+    }
+    if (r.gust_ms !== null && r.gust_ms > bucket.gustMax) {
+      bucket.gustMax = r.gust_ms;
+    }
+    if (r.pressure_hpa !== null) {
+      bucket.presSum += r.pressure_hpa;
+      bucket.presCount += 1;
+    }
+  }
+
+  const allKeys = enumerateYearDateKeys(year);
+  let cumRain = 0;
+  let cumGdd = 0;
+  let growingDays = 0;
+  let daysWithData = 0;
+  let lastDataKey = null;
+  const daily = [];
+
+  for (const key of allKeys) {
+    const b = byDay.get(key);
+    if (!b) {
+      daily.push({
+        dateKey: key,
+        label: formatDayKeyLabel(key),
+        temp_mean: null,
+        temp_min: null,
+        temp_max: null,
+        humidity_mean: null,
+        rain_day: null,
+        cum_rain: null,
+        wind_mean: null,
+        gust_max: null,
+        pressure_mean: null,
+        gdd_day: null,
+        cum_gdd: null,
+      });
+      continue;
+    }
+
+    daysWithData += 1;
+    lastDataKey = key;
+    const tempMean = b.tempCount ? b.tempSum / b.tempCount : null;
+    const dailyGdd = tempMean !== null ? Math.max(0, tempMean - GDD_BASE_C) : 0;
+    if (dailyGdd > 0) growingDays += 1;
+    cumGdd += dailyGdd;
+    if (b.rainCount) cumRain += b.rainSum;
+
+    daily.push({
+      dateKey: key,
+      label: formatDayKeyLabel(key),
+      temp_mean: tempMean !== null ? Number(tempMean.toFixed(2)) : null,
+      temp_min: b.tempCount ? Number(b.tempMin.toFixed(2)) : null,
+      temp_max: b.tempCount ? Number(b.tempMax.toFixed(2)) : null,
+      humidity_mean: b.humCount ? Number((b.humSum / b.humCount).toFixed(1)) : null,
+      rain_day: b.rainCount ? Number(b.rainSum.toFixed(2)) : 0,
+      cum_rain: Number(cumRain.toFixed(2)),
+      wind_mean: b.windCount ? Number((b.windSum / b.windCount).toFixed(2)) : null,
+      gust_max: Number.isFinite(b.gustMax) ? Number(b.gustMax.toFixed(2)) : null,
+      pressure_mean: b.presCount ? Number((b.presSum / b.presCount).toFixed(1)) : null,
+      gdd_day: Number(dailyGdd.toFixed(2)),
+      cum_gdd: Number(cumGdd.toFixed(1)),
+    });
+  }
+
+  return {
+    daily,
+    dateKeys: allKeys,
+    daysWithData,
+    lastDataKey,
+    totalRain: Number(cumRain.toFixed(1)),
+    totalGdd: Number(cumGdd.toFixed(1)),
+    growingDays,
+  };
+}
+
+function buildFixedHourlyGrid(rows, totalHours) {
+  const endAnchor = rows.length
+    ? rows[rows.length - 1].timestamp_utc.getTime()
+    : Date.now();
+  const endHourMs = Math.floor(endAnchor / 3600000) * 3600000;
+  const startHourMs = endHourMs - (totalHours - 1) * 3600000;
+
+  const byHour = new Map();
+  for (const r of rows) {
+    const hMs = Math.floor(r.timestamp_utc.getTime() / 3600000) * 3600000;
+    byHour.set(hMs, r);
+  }
+
+  let cumRain = 0;
+  const grid = [];
+  for (let hMs = startHourMs; hMs <= endHourMs; hMs += 3600000) {
+    const r = byHour.get(hMs);
+    const ts = new Date(hMs);
+    if (!r) {
+      grid.push({
+        timestamp_utc: ts,
+        temp_c: null,
+        humidity_pct: null,
+        rain_mm: null,
+        cum_rain_mm: null,
+        wind_ms: null,
+        gust_ms: null,
+        pressure_hpa: null,
+      });
+      continue;
+    }
+    if (r.rain_mm !== null && Number.isFinite(r.rain_mm)) {
+      cumRain += r.rain_mm;
+    }
+    grid.push({
+      ...r,
+      timestamp_utc: ts,
+      cum_rain_mm: Number(cumRain.toFixed(2)),
+    });
+  }
+  return { grid, totalRain: Number(cumRain.toFixed(1)), startHourMs, endHourMs };
+}
+
+function buildFixedRain6hGrid(rows, startHourMs, endHourMs) {
+  const bucketMs = 6 * 3600000;
+  const startB = Math.floor(startHourMs / bucketMs) * bucketMs;
+  const endB = Math.floor(endHourMs / bucketMs) * bucketMs;
+
+  const byBucket = new Map();
+  for (const r of rows) {
+    const ms = r.timestamp_utc.getTime();
+    if (ms < startB || ms > endB + bucketMs) continue;
+    const bMs = Math.floor(ms / bucketMs) * bucketMs;
+    const cur = byBucket.get(bMs) || { rain: 0, hasData: false };
+    if (r.rain_mm !== null && Number.isFinite(r.rain_mm)) {
+      cur.rain += r.rain_mm;
+      cur.hasData = true;
+    }
+    byBucket.set(bMs, cur);
+  }
+
+  let cumRain = 0;
+  const out = [];
+  for (let bMs = startB; bMs <= endB; bMs += bucketMs) {
+    const entry = byBucket.get(bMs);
+    const label = formatAxisLabel(new Date(bMs), 10);
+    if (!entry || !entry.hasData) {
+      out.push({ label, rain: null, cumRain: null });
+      continue;
+    }
+    cumRain += entry.rain;
+    out.push({
+      label,
+      rain: Number(entry.rain.toFixed(2)),
+      cumRain: Number(cumRain.toFixed(2)),
+    });
+  }
+  return out;
+}
+
+function summarizeYearGdd(year, rows) {
+  const agg = aggregateDailyForYear(rows, year);
+  return {
+    year,
+    base_c: GDD_BASE_C,
+    cumulative_gdd: agg.totalGdd,
+    growing_days: agg.growingDays,
+    days_with_data: agg.daysWithData,
+    last_date: agg.lastDataKey,
+  };
 }
 
 function renderDownloadsAndSnippet(manifest) {
@@ -311,12 +598,6 @@ function renderDownloadsAndSnippet(manifest) {
 // ---------------------------------------------------------------------------
 // Chart Rendering
 // ---------------------------------------------------------------------------
-function downsampleForDisplay(rows, maxPoints = 1500) {
-  if (rows.length <= maxPoints) return rows;
-  const step = Math.ceil(rows.length / maxPoints);
-  return rows.filter((_, idx) => idx % step === 0 || idx === rows.length - 1);
-}
-
 function destroyCharts() {
   for (const chart of Object.values(state.charts)) {
     if (chart) chart.destroy();
@@ -324,7 +605,129 @@ function destroyCharts() {
   state.charts = {};
 }
 
-function renderCharts(rows) {
+function makeCommonOptions(xScaleOptions = {}) {
+  return {
+    responsive: true,
+    maintainAspectRatio: false,
+    animation: false,
+    spanGaps: false,
+    interaction: { mode: "index", intersect: false },
+    plugins: {
+      legend: {
+        position: "top",
+        labels: {
+          boxWidth: 12,
+          usePointStyle: true,
+          font: { size: 11 },
+        },
+      },
+    },
+    scales: {
+      x: {
+        border: { display: true, color: "#cbd5e1" },
+        grid: {
+          display: true,
+          drawOnChartArea: true,
+          drawTicks: true,
+          tickLength: 6,
+          tickColor: "#94a3b8",
+          color: "rgba(148, 163, 184, 0.16)",
+        },
+        ticks: {
+          maxTicksLimit: 8,
+          maxRotation: 0,
+          autoSkip: true,
+          font: { size: 11 },
+        },
+        ...xScaleOptions,
+      },
+    },
+  };
+}
+
+function makeYearlyXAxisOptions(dateKeys) {
+  const monthStartIndices = getMonthStartIndices(dateKeys);
+  return {
+    afterBuildTicks(axis) {
+      axis.ticks = monthStartIndices.map((idx) => ({ value: idx }));
+    },
+    ticks: {
+      autoSkip: false,
+      maxRotation: 0,
+      font: { size: 11 },
+      callback(value) {
+        const key = dateKeys[value];
+        if (!key) return "";
+        const monthIdx = Number.parseInt(key.slice(5, 7), 10) - 1;
+        return MONTH_SHORT[monthIdx] || "";
+      },
+    },
+  };
+}
+
+function renderGddChart(year, agg) {
+  if (state.charts.gdd) {
+    state.charts.gdd.destroy();
+    delete state.charts.gdd;
+  }
+  if (!window.Chart || !agg.daily.length) return;
+
+  const series = agg.daily;
+  document.getElementById("title-gdd").textContent =
+    `Cumulative Growing Degree Days — ${year} (Base +${GDD_BASE_C} °C)`;
+  document.getElementById("hint-gdd").textContent =
+    `Total: ${Math.round(agg.totalGdd).toLocaleString()} °Cd · ${agg.growingDays} growing days · Σ max(0, Tmean − 5 °C)`;
+
+  const common = makeCommonOptions(makeYearlyXAxisOptions(agg.dateKeys));
+  state.charts.gdd = new window.Chart(document.getElementById("chart-gdd"), {
+    type: "bar",
+    data: {
+      labels: series.map((d) => d.label),
+      datasets: [
+        {
+          type: "line",
+          label: "Cumulative GDD (°Cd)",
+          data: series.map((d) => d.cum_gdd),
+          borderColor: "#15803d",
+          backgroundColor: "rgba(21, 128, 61, 0.14)",
+          fill: true,
+          borderWidth: 2.2,
+          pointRadius: 0,
+          tension: 0.2,
+          yAxisID: "y",
+        },
+        {
+          type: "bar",
+          label: "Daily GDD (°Cd/day)",
+          data: series.map((d) => d.gdd_day),
+          backgroundColor: "rgba(234, 88, 12, 0.45)",
+          borderColor: "#ea580c",
+          borderWidth: 0.5,
+          yAxisID: "y1",
+        },
+      ],
+    },
+    options: {
+      ...common,
+      scales: {
+        x: common.scales.x,
+        y: {
+          beginAtZero: true,
+          position: "left",
+          title: { display: true, text: "Cumulative °Cd" },
+        },
+        y1: {
+          beginAtZero: true,
+          position: "right",
+          grid: { drawOnChartArea: false },
+          title: { display: true, text: "Daily °Cd" },
+        },
+      },
+    },
+  });
+}
+
+function renderCharts(rows, rangeKey) {
   destroyCharts();
   if (!window.Chart) {
     showError("Chart.js failed to load from CDN.");
@@ -335,36 +738,267 @@ function renderCharts(rows) {
     return;
   }
 
-  // Compute cumulative rainfall across ALL rows in the selected range before downsampling
-  let cumRain = 0;
-  const enriched = rows.map((r) => {
-    if (r.rain_mm !== null && Number.isFinite(r.rain_mm)) {
-      cumRain += r.rain_mm;
-    }
-    return { ...r, cum_rain_mm: Number(cumRain.toFixed(2)) };
+  const isYearly = rangeKey !== "72h" && rangeKey !== "30d";
+  const is30d = rangeKey === "30d";
+
+  if (isYearly) {
+    const yearNum = Number(rangeKey);
+    const agg = aggregateDailyForYear(rows, yearNum);
+    const series = agg.daily;
+    const labels = series.map((d) => d.label);
+    const common = makeCommonOptions(makeYearlyXAxisOptions(agg.dateKeys));
+
+    document.getElementById("hint-temp").textContent =
+      "Daily mean & min–max band (°C) · Daily mean % RH";
+    document.getElementById("title-rain").textContent = "Daily & Cumulative Rainfall";
+    document.getElementById("hint-rain").textContent =
+      "Daily total mm (bars) · Cumulative mm (line)";
+    document.getElementById("hint-wind").textContent =
+      "Daily mean wind & daily max gust (m/s)";
+    document.getElementById("hint-pressure").textContent = "Daily mean sea-level hPa";
+
+    // 1. Temperature (Daily Mean + Min–Max Band) & Daily Mean Humidity
+    state.charts.tempHumidity = new window.Chart(
+      document.getElementById("chart-temp-humidity"),
+      {
+        type: "line",
+        data: {
+          labels,
+          datasets: [
+            {
+              label: "Daily Max (°C)",
+              data: series.map((d) => d.temp_max),
+              borderColor: "rgba(220, 38, 38, 0.28)",
+              backgroundColor: "rgba(220, 38, 38, 0.13)",
+              borderWidth: 0.8,
+              pointRadius: 0,
+              fill: "+1",
+              tension: 0.2,
+              yAxisID: "y",
+            },
+            {
+              label: "Daily Min (°C)",
+              data: series.map((d) => d.temp_min),
+              borderColor: "rgba(220, 38, 38, 0.28)",
+              backgroundColor: "transparent",
+              borderWidth: 0.8,
+              pointRadius: 0,
+              fill: false,
+              tension: 0.2,
+              yAxisID: "y",
+            },
+            {
+              label: "Daily Mean Temp (°C)",
+              data: series.map((d) => d.temp_mean),
+              borderColor: "#dc2626",
+              backgroundColor: "transparent",
+              borderWidth: 2,
+              pointRadius: 0,
+              tension: 0.2,
+              yAxisID: "y",
+            },
+            {
+              label: "Daily Mean RH (%)",
+              data: series.map((d) => d.humidity_mean),
+              borderColor: "rgba(37, 99, 235, 0.55)",
+              backgroundColor: "transparent",
+              borderWidth: 1.2,
+              pointRadius: 0,
+              tension: 0.2,
+              yAxisID: "y1",
+            },
+          ],
+        },
+        options: {
+          ...common,
+          plugins: {
+            ...common.plugins,
+            referenceLines: {
+              enabled: state.showThresholds,
+              lines: [
+                { value: 5, scaleId: "y", color: "#15803d", label: "+5 °C growing" },
+                { value: 0, scaleId: "y", color: "#0284c7", label: "0 °C frost" },
+              ],
+            },
+          },
+          scales: {
+            x: common.scales.x,
+            y: {
+              type: "linear",
+              position: "left",
+              title: { display: true, text: "°C" },
+            },
+            y1: {
+              type: "linear",
+              position: "right",
+              min: 0,
+              max: 100,
+              grid: { drawOnChartArea: false },
+              title: { display: true, text: "% RH" },
+            },
+          },
+        },
+        plugins: [referenceLinesPlugin],
+      }
+    );
+
+    // 2. Daily Total & Cumulative Rainfall
+    state.charts.rain = new window.Chart(document.getElementById("chart-rain"), {
+      type: "bar",
+      data: {
+        labels,
+        datasets: [
+          {
+            type: "bar",
+            label: "Daily Rain (mm)",
+            data: series.map((d) => d.rain_day),
+            backgroundColor: "rgba(37, 99, 235, 0.6)",
+            borderColor: "#2563eb",
+            borderWidth: 0.5,
+            yAxisID: "y",
+          },
+          {
+            type: "line",
+            label: "Cumulative Rain (mm)",
+            data: series.map((d) => d.cum_rain),
+            borderColor: "#0f766e",
+            backgroundColor: "transparent",
+            borderWidth: 2,
+            pointRadius: 0,
+            tension: 0.15,
+            yAxisID: "y1",
+          },
+        ],
+      },
+      options: {
+        ...common,
+        scales: {
+          x: common.scales.x,
+          y: {
+            beginAtZero: true,
+            position: "left",
+            title: { display: true, text: "mm / day" },
+          },
+          y1: {
+            beginAtZero: true,
+            position: "right",
+            grid: { drawOnChartArea: false },
+            title: { display: true, text: "Total mm" },
+          },
+        },
+      },
+    });
+
+    // 3. Daily Mean Wind & Daily Max Gust
+    state.charts.wind = new window.Chart(document.getElementById("chart-wind"), {
+      type: "line",
+      data: {
+        labels,
+        datasets: [
+          {
+            label: "Daily Mean Wind (m/s)",
+            data: series.map((d) => d.wind_mean),
+            borderColor: "#1d6f42",
+            backgroundColor: "rgba(29, 111, 66, 0.12)",
+            fill: true,
+            borderWidth: 1.8,
+            pointRadius: 0,
+            tension: 0.2,
+          },
+          {
+            label: "Daily Max Gust (m/s)",
+            data: series.map((d) => d.gust_max),
+            borderColor: "#d97706",
+            backgroundColor: "transparent",
+            borderWidth: 1.3,
+            pointRadius: 0,
+            tension: 0.2,
+          },
+        ],
+      },
+      options: {
+        ...common,
+        plugins: {
+          ...common.plugins,
+          referenceLines: {
+            enabled: state.showThresholds,
+            lines: [{ value: 3, scaleId: "y", color: "#b45309", label: "3 m/s spraying" }],
+          },
+        },
+        scales: {
+          x: common.scales.x,
+          y: {
+            beginAtZero: true,
+            title: { display: true, text: "m/s" },
+          },
+        },
+      },
+      plugins: [referenceLinesPlugin],
+    });
+
+    // 4. Daily Mean Pressure
+    state.charts.pressure = new window.Chart(document.getElementById("chart-pressure"), {
+      type: "line",
+      data: {
+        labels,
+        datasets: [
+          {
+            label: "Daily Mean Pressure (hPa)",
+            data: series.map((d) => d.pressure_mean),
+            borderColor: "#4f46e5",
+            backgroundColor: "rgba(79, 70, 229, 0.08)",
+            fill: true,
+            borderWidth: 1.8,
+            pointRadius: 0,
+            tension: 0.2,
+          },
+        ],
+      },
+      options: {
+        ...common,
+        scales: {
+          x: common.scales.x,
+          y: {
+            title: { display: true, text: "hPa" },
+          },
+        },
+      },
+    });
+
+    // 5. Cumulative GDD for selected year (full Jan–Dec aligned)
+    renderGddChart(yearNum, agg);
+
+    document.getElementById("range-meta").textContent =
+      `${yearNum} Jan–Dec (${agg.daysWithData} days with data · ${rows.length.toLocaleString()} h) · Rain: ${agg.totalRain.toFixed(1)} mm · GDD: ${Math.round(agg.totalGdd).toLocaleString()} °Cd`;
+    return;
+  }
+
+  // Fixed-window hourly grid for 72h (72 slots) and 30d (720 slots)
+  const totalHours = is30d ? 30 * 24 : 72;
+  const { grid: hourlySeries, totalRain, startHourMs, endHourMs } = buildFixedHourlyGrid(
+    rows,
+    totalHours
+  );
+  const spanDays = totalHours / 24;
+  const labels = hourlySeries.map((r) => formatAxisLabel(r.timestamp_utc, spanDays));
+  const common = makeCommonOptions({
+    ticks: {
+      maxTicksLimit: is30d ? 10 : 9,
+      maxRotation: 0,
+      autoSkip: true,
+      font: { size: 11 },
+    },
   });
 
-  const displayRows = downsampleForDisplay(enriched, 1500);
-  const spanDays =
-    (displayRows[displayRows.length - 1].timestamp_utc - displayRows[0].timestamp_utc) /
-    (24 * 60 * 60 * 1000);
-  const labels = displayRows.map((r) => formatAxisLabel(r.timestamp_utc, spanDays));
-
-  const commonOptions = {
-    responsive: true,
-    maintainAspectRatio: false,
-    animation: false,
-    interaction: { mode: "index", intersect: false },
-    plugins: {
-      legend: { position: "top", labels: { boxWidth: 12, font: { size: 11 } } },
-    },
-    scales: {
-      x: {
-        ticks: { maxTicksLimit: 8, maxRotation: 0, font: { size: 11 } },
-        grid: { display: false },
-      },
-    },
-  };
+  document.getElementById("hint-temp").textContent = "Hourly °C (left) · % RH (right)";
+  document.getElementById("title-rain").textContent = is30d
+    ? "6-Hour & Cumulative Rainfall"
+    : "Hourly & Cumulative Rainfall";
+  document.getElementById("hint-rain").textContent = is30d
+    ? "6h total mm (bars) · Cumulative mm (line)"
+    : "Hourly mm (bars) · Cumulative mm (line)";
+  document.getElementById("hint-wind").textContent = "Hourly m/s · 3 m/s spraying guideline";
+  document.getElementById("hint-pressure").textContent = "Hourly sea-level hPa";
 
   // 1. Temperature & Humidity
   state.charts.tempHumidity = new window.Chart(
@@ -376,20 +1010,20 @@ function renderCharts(rows) {
         datasets: [
           {
             label: "Temperature (°C)",
-            data: displayRows.map((r) => r.temp_c),
+            data: hourlySeries.map((r) => r.temp_c),
             borderColor: "#dc2626",
             backgroundColor: "rgba(220, 38, 38, 0.08)",
-            borderWidth: 1.8,
+            borderWidth: is30d ? 1.5 : 2,
             pointRadius: 0,
             tension: 0.2,
             yAxisID: "y",
           },
           {
             label: "Humidity (%)",
-            data: displayRows.map((r) => r.humidity_pct),
-            borderColor: "#2563eb",
-            backgroundColor: "rgba(37, 99, 235, 0.06)",
-            borderWidth: 1.3,
+            data: hourlySeries.map((r) => r.humidity_pct),
+            borderColor: "rgba(37, 99, 235, 0.65)",
+            backgroundColor: "transparent",
+            borderWidth: 1.2,
             pointRadius: 0,
             tension: 0.2,
             yAxisID: "y1",
@@ -397,9 +1031,9 @@ function renderCharts(rows) {
         ],
       },
       options: {
-        ...commonOptions,
+        ...common,
         plugins: {
-          ...commonOptions.plugins,
+          ...common.plugins,
           referenceLines: {
             enabled: state.showThresholds,
             lines: [
@@ -409,7 +1043,7 @@ function renderCharts(rows) {
           },
         },
         scales: {
-          x: commonOptions.scales.x,
+          x: common.scales.x,
           y: {
             type: "linear",
             position: "left",
@@ -429,28 +1063,29 @@ function renderCharts(rows) {
     }
   );
 
-  // 2. Hourly & Cumulative Rainfall
+  // 2. Rainfall (Hourly for 72h, 6-hour buckets for 30d)
+  const rainBuckets = is30d ? buildFixedRain6hGrid(rows, startHourMs, endHourMs) : null;
   state.charts.rain = new window.Chart(document.getElementById("chart-rain"), {
     type: "bar",
     data: {
-      labels,
+      labels: is30d ? rainBuckets.map((b) => b.label) : labels,
       datasets: [
         {
           type: "bar",
-          label: "Hourly Rain (mm)",
-          data: displayRows.map((r) => r.rain_mm),
-          backgroundColor: "rgba(37, 99, 235, 0.55)",
+          label: is30d ? "6h Rain (mm)" : "Hourly Rain (mm)",
+          data: is30d ? rainBuckets.map((b) => b.rain) : hourlySeries.map((r) => r.rain_mm),
+          backgroundColor: "rgba(37, 99, 235, 0.6)",
           borderColor: "#2563eb",
-          borderWidth: 1,
+          borderWidth: 0.8,
           yAxisID: "y",
         },
         {
           type: "line",
           label: "Cumulative Rain (mm)",
-          data: displayRows.map((r) => r.cum_rain_mm),
+          data: is30d ? rainBuckets.map((b) => b.cumRain) : hourlySeries.map((r) => r.cum_rain_mm),
           borderColor: "#0f766e",
           backgroundColor: "transparent",
-          borderWidth: 1.8,
+          borderWidth: 2,
           pointRadius: 0,
           tension: 0.15,
           yAxisID: "y1",
@@ -458,13 +1093,13 @@ function renderCharts(rows) {
       ],
     },
     options: {
-      ...commonOptions,
+      ...common,
       scales: {
-        x: commonOptions.scales.x,
+        x: common.scales.x,
         y: {
           beginAtZero: true,
           position: "left",
-          title: { display: true, text: "mm / h" },
+          title: { display: true, text: is30d ? "mm / 6h" : "mm / h" },
         },
         y1: {
           beginAtZero: true,
@@ -484,19 +1119,20 @@ function renderCharts(rows) {
       datasets: [
         {
           label: "Wind Mean (m/s)",
-          data: displayRows.map((r) => r.wind_ms),
+          data: hourlySeries.map((r) => r.wind_ms),
           borderColor: "#1d6f42",
-          backgroundColor: "rgba(29, 111, 66, 0.1)",
-          borderWidth: 1.8,
+          backgroundColor: "rgba(29, 111, 66, 0.12)",
+          fill: true,
+          borderWidth: is30d ? 1.4 : 1.8,
           pointRadius: 0,
           tension: 0.2,
         },
         {
           label: "Gust Max (m/s)",
-          data: displayRows.map((r) => r.gust_ms),
+          data: hourlySeries.map((r) => r.gust_ms),
           borderColor: "#d97706",
           backgroundColor: "transparent",
-          borderWidth: 1.3,
+          borderWidth: 1.2,
           borderDash: [4, 3],
           pointRadius: 0,
           tension: 0.2,
@@ -504,16 +1140,16 @@ function renderCharts(rows) {
       ],
     },
     options: {
-      ...commonOptions,
+      ...common,
       plugins: {
-        ...commonOptions.plugins,
+        ...common.plugins,
         referenceLines: {
           enabled: state.showThresholds,
           lines: [{ value: 3, scaleId: "y", color: "#b45309", label: "3 m/s spraying" }],
         },
       },
       scales: {
-        x: commonOptions.scales.x,
+        x: common.scales.x,
         y: {
           beginAtZero: true,
           title: { display: true, text: "m/s" },
@@ -531,7 +1167,7 @@ function renderCharts(rows) {
       datasets: [
         {
           label: "Pressure (hPa)",
-          data: displayRows.map((r) => r.pressure_hpa),
+          data: hourlySeries.map((r) => r.pressure_hpa),
           borderColor: "#4f46e5",
           backgroundColor: "rgba(79, 70, 229, 0.08)",
           fill: true,
@@ -542,9 +1178,9 @@ function renderCharts(rows) {
       ],
     },
     options: {
-      ...commonOptions,
+      ...common,
       scales: {
-        x: commonOptions.scales.x,
+        x: common.scales.x,
         y: {
           title: { display: true, text: "hPa" },
         },
@@ -552,14 +1188,29 @@ function renderCharts(rows) {
     },
   });
 
-  const totalRainStr = cumRain.toFixed(1);
   document.getElementById("range-meta").textContent =
-    `${rows.length.toLocaleString()} hourly rows · Total rain: ${totalRainStr} mm`;
+    `${rows.length.toLocaleString()} hourly rows · Total rain: ${totalRain.toFixed(1)} mm`;
 }
 
 // ---------------------------------------------------------------------------
 // Controller & Event Wiring
 // ---------------------------------------------------------------------------
+async function ensureCurrentYearGddDisplay() {
+  if (!state.latestYear) return;
+  try {
+    const yearRows = await loadYearParquet(state.latestYear);
+    const agg = aggregateDailyForYear(yearRows, state.latestYear);
+    if (!state.latest?.derived?.gdd_ytd) {
+      renderGddKpi(summarizeYearGdd(state.latestYear, yearRows));
+    }
+    if (state.activeRange === "72h" || state.activeRange === "30d") {
+      renderGddChart(state.latestYear, agg);
+    }
+  } catch (err) {
+    console.warn("Could not load current year Parquet for GDD:", err);
+  }
+}
+
 async function selectRange(rangeKey) {
   state.activeRange = rangeKey;
   document.querySelectorAll("#range-buttons .range-btn").forEach((btn) => {
@@ -572,7 +1223,10 @@ async function selectRange(rangeKey) {
 
   try {
     const rows = await getRowsForRange(rangeKey);
-    renderCharts(rows);
+    renderCharts(rows, rangeKey);
+    if (rangeKey === "72h" || rangeKey === "30d") {
+      await ensureCurrentYearGddDisplay();
+    }
   } catch (err) {
     console.error("Failed to load range:", err);
     showError(`Could not load weather data for "${rangeKey}": ${err.message}`);
@@ -624,6 +1278,9 @@ async function init() {
     }
 
     renderHeaderAndKpis(state.latest);
+    if (state.latest?.derived?.gdd_ytd) {
+      renderGddKpi(state.latest.derived.gdd_ytd);
+    }
     renderRangeButtons(state.manifest);
     renderDownloadsAndSnippet(state.manifest);
 

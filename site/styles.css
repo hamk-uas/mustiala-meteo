@@ -131,8 +131,8 @@ body {
 /* KPI Grid */
 .kpi-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
-  gap: 1rem;
+  grid-template-columns: repeat(auto-fit, minmax(185px, 1fr));
+  gap: 0.9rem;
   margin-top: 1.25rem;
 }
 
@@ -145,6 +145,15 @@ body {
   display: flex;
   flex-direction: column;
   gap: 0.25rem;
+}
+
+.kpi-card-accent {
+  border-color: #b7dfc7;
+  background: linear-gradient(180deg, #ffffff 0%, #f4fbf7 100%);
+}
+
+.kpi-card-accent .kpi-value {
+  color: var(--accent);
 }
 
 .kpi-label {
@@ -268,8 +277,13 @@ body {
   box-shadow: var(--shadow);
 }
 
+.chart-card-wide {
+  grid-column: 1 / -1;
+}
+
 .chart-header {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: baseline;
   gap: 0.5rem;
@@ -289,7 +303,11 @@ body {
 
 .chart-wrap {
   position: relative;
-  height: 290px;
+  height: 295px;
+}
+
+.chart-wrap-gdd {
+  height: 260px;
 }
 
 /* Downloads & Python Snippet */

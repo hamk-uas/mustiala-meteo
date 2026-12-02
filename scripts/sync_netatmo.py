@@ -21,6 +21,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 import pyarrow as pa
@@ -612,15 +613,101 @@ def load_recent_hours(data_dir: Path, hours: int = 72) -> list[dict[str, Any]]:
     return records
 
 
+def compute_yearly_gdd(
+    df: pd.DataFrame,
+    *,
+    year: int,
+    base_c: float = 5.0,
+    tz_name: str = "Europe/Helsinki",
+) -> dict[str, Any]:
+    """Compute cumulative Growing Degree Days (Finnish tehoisa lämpösumma, base +5 °C).
+
+    Groups hourly outdoor temperatures by local calendar date in `tz_name`, computes
+    daily mean temperature T_mean, and sums max(0, T_mean - base_c).
+    """
+    if df.empty or "temp_c" not in df.columns:
+        return {
+            "year": year,
+            "base_c": base_c,
+            "cumulative_gdd": 0.0,
+            "growing_days": 0,
+            "days_with_data": 0,
+            "last_date": None,
+        }
+
+    valid = df.dropna(subset=["timestamp_utc", "temp_c"]).copy()
+    if valid.empty:
+        return {
+            "year": year,
+            "base_c": base_c,
+            "cumulative_gdd": 0.0,
+            "growing_days": 0,
+            "days_with_data": 0,
+            "last_date": None,
+        }
+
+    local_ts = valid["timestamp_utc"].dt.tz_convert(ZoneInfo(tz_name))
+    valid = valid.loc[local_ts.dt.year == year].copy()
+    if valid.empty:
+        return {
+            "year": year,
+            "base_c": base_c,
+            "cumulative_gdd": 0.0,
+            "growing_days": 0,
+            "days_with_data": 0,
+            "last_date": None,
+        }
+
+    valid["local_date"] = local_ts.loc[valid.index].dt.date
+    daily_mean = valid.groupby("local_date")["temp_c"].mean()
+    daily_gdd = (daily_mean - base_c).clip(lower=0.0)
+
+    return {
+        "year": year,
+        "base_c": base_c,
+        "cumulative_gdd": round(float(daily_gdd.sum()), 1),
+        "growing_days": int((daily_gdd > 0.0).sum()),
+        "days_with_data": int(len(daily_mean)),
+        "last_date": max(daily_mean.index).isoformat(),
+    }
+
+
+def compute_current_year_gdd(data_dir: Path, updated_utc: datetime) -> dict[str, Any]:
+    local_year = updated_utc.astimezone(ZoneInfo(STATION_LOCATION["timezone"])).year
+    parquet_path = data_dir / f"hourly_{local_year}.parquet"
+    if not parquet_path.exists():
+        # Fall back to latest available yearly Parquet if current year has no file yet
+        parquet_files = sorted(data_dir.glob("hourly_*.parquet"))
+        if not parquet_files:
+            return compute_yearly_gdd(empty_hourly_dataframe(), year=local_year)
+        parquet_path = parquet_files[-1]
+        try:
+            local_year = int(parquet_path.stem.split("_", 1)[1])
+        except (IndexError, ValueError):
+            pass
+
+    df = read_yearly_parquet(parquet_path)
+    return compute_yearly_gdd(
+        df,
+        year=local_year,
+        base_c=5.0,
+        tz_name=STATION_LOCATION["timezone"],
+    )
+
+
 def write_latest_json(
     data_dir: Path,
     current_snapshot: dict[str, Any],
     updated_utc: datetime,
 ) -> Path:
     recent_72h = load_recent_hours(data_dir, hours=72)
+    gdd_ytd = compute_current_year_gdd(data_dir, updated_utc)
     payload = {
         "updated_utc": to_iso_utc(updated_utc),
         "current": current_snapshot,
+        "derived": {
+            "gdd_ytd": gdd_ytd,
+        },
         "recent_72h": recent_72h,
     }
     target = data_dir / "latest.json"

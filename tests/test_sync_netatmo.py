@@ -310,3 +310,29 @@ def test_run_sync_never_requests_indoor_fields(tmp_path: Path):
     assert "CO2" not in json.dumps(latest)
     assert len(latest["recent_72h"]) == 1
     assert latest["recent_72h"][0]["timestamp_utc"] == "2026-06-01T11:00:00Z"
+    assert latest["derived"]["gdd_ytd"]["year"] == 2026
+    assert math.isclose(latest["derived"]["gdd_ytd"]["cumulative_gdd"], 11.2, abs_tol=0.1)
+
+
+def test_compute_yearly_gdd_base5():
+    df = sn.normalize_hourly_dataframe(
+        pd.DataFrame(
+            [
+                # Day 1 (May 1): mean = 4.0°C -> 0.0 GDD
+                {"timestamp_utc": datetime(2026, 5, 1, 6, 0, tzinfo=timezone.utc), "temp_c": 2.0},
+                {"timestamp_utc": datetime(2026, 5, 1, 12, 0, tzinfo=timezone.utc), "temp_c": 6.0},
+                # Day 2 (May 2): mean = 10.0°C -> 5.0 GDD
+                {"timestamp_utc": datetime(2026, 5, 2, 6, 0, tzinfo=timezone.utc), "temp_c": 8.0},
+                {"timestamp_utc": datetime(2026, 5, 2, 12, 0, tzinfo=timezone.utc), "temp_c": 12.0},
+                # Day 3 (May 3): mean = 15.5°C -> 10.5 GDD
+                {"timestamp_utc": datetime(2026, 5, 3, 10, 0, tzinfo=timezone.utc), "temp_c": 15.5},
+            ]
+        )
+    )
+    gdd = sn.compute_yearly_gdd(df, year=2026, base_c=5.0)
+    assert gdd["year"] == 2026
+    assert gdd["base_c"] == 5.0
+    assert gdd["cumulative_gdd"] == 15.5
+    assert gdd["growing_days"] == 2
+    assert gdd["days_with_data"] == 3
+    assert gdd["last_date"] == "2026-05-03"
