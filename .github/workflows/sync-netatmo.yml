@@ -2,8 +2,8 @@ name: Sync Mustiala Netatmo Data
 
 on:
   schedule:
-    # Run hourly at an off-peak minute
-    - cron: "17 * * * *"
+    # Off-peak minute + per-run random jitter step below
+    - cron: "23 * * * *"
   workflow_dispatch:
     inputs:
       full_backfill:
@@ -30,6 +30,13 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
 
     steps:
+      - name: Random jitter for scheduled runs
+        if: github.event_name == 'schedule'
+        run: |
+          DELAY=$((RANDOM % 180))
+          echo "Sleeping ${DELAY}s to jitter scheduled run..."
+          sleep "$DELAY"
+
       - name: Checkout main
         uses: actions/checkout@v4
 
