@@ -958,7 +958,7 @@ def generate_gdd_svg(
 <title id="gdd-title">{html.escape(title_text)}</title>
 <desc id="gdd-desc">{html.escape(subtitle_text)}</desc>
 <style>
-  svg {{ font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: #ffffff; }}
+  svg {{ font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: #ffffff; max-width: 100%; height: auto; }}
   .card {{ fill: #ffffff; stroke: #dde3ea; stroke-width: 1; }}
   .title {{ font-size: 16px; font-weight: 700; fill: #18222f; }}
   .sub {{ font-size: 11.5px; fill: #556575; }}

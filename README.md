@@ -71,16 +71,21 @@ Auto-updated, self-contained interactive SVGs of the current year's Cumulative G
 - **Finnish:** `https://hamk-uas.github.io/mustiala-meteo/data/gdd_current_fi.svg`
 - **Swedish:** `https://hamk-uas.github.io/mustiala-meteo/data/gdd_current_sv.svg`
 
-**Interactive embed (HTML — crosshair hover + click-to-pin tooltip):**
+**Interactive HTML embed (recommended for Moodle / web pages / portals — uses `<iframe>` so LMS sanitizers that strip `<object>` keep interactivity):**
+```html
+<iframe src="https://hamk-uas.github.io/mustiala-meteo/data/gdd_current_fi.svg" width="880" height="350" style="border:0;max-width:100%;" title="Mustiala GDD"></iframe>
+```
+
+**Alternative `<object>` embed (for sites that allow `<object>`):**
 ```html
 <object type="image/svg+xml" data="https://hamk-uas.github.io/mustiala-meteo/data/gdd_current.svg" width="880" height="340">
   <img src="https://hamk-uas.github.io/mustiala-meteo/data/gdd_current.svg" alt="Mustiala Cumulative GDD" />
 </object>
 ```
 
-**Static embed (Markdown / README / Notion / Moodle):**
+**Static Markdown / `<img>` embed (no hover interactivity — browsers disable SVG scripts/hover inside `<img>`):**
 ```markdown
-![Mustiala Cumulative GDD](https://hamk-uas.github.io/mustiala-meteo/data/gdd_current.svg)
+[![Mustiala Cumulative GDD](https://hamk-uas.github.io/mustiala-meteo/data/gdd_current.svg)](https://hamk-uas.github.io/mustiala-meteo/)
 ```
 
 ---
