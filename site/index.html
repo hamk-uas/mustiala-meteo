@@ -12,15 +12,22 @@
   <header class="site-header">
     <div class="container header-inner">
       <div>
-        <h1>Mustiala Weather Station</h1>
+        <h1 id="station-title">Mustiala Weather Station</h1>
         <p class="subtitle">
-          Outdoor Agricultural Weather Archive · Mustiala, Tammela, Finland
+          <span id="station-subtitle-prefix">Outdoor Agricultural Weather Archive · Mustiala, Tammela, Finland</span>
           <span class="coords">(60.8191° N, 23.7716° E · 117 m)</span>
         </p>
       </div>
       <div class="status-block">
+        <div class="header-top-row">
+          <div class="lang-switcher" id="lang-switcher" role="group" aria-label="Language">
+            <button type="button" class="lang-btn" data-lang="fi" aria-pressed="false">FI</button>
+            <button type="button" class="lang-btn" data-lang="sv" aria-pressed="false">SV</button>
+            <button type="button" class="lang-btn active" data-lang="en" aria-pressed="true">EN</button>
+          </div>
+        </div>
         <div class="updated-row">
-          <span class="status-label">Last updated:</span>
+          <span class="status-label" id="last-updated-label">Last updated:</span>
           <strong id="last-updated-time">Loading…</strong>
         </div>
         <span id="stale-badge" class="badge badge-warn hidden">
@@ -37,22 +44,22 @@
     <!-- Live KPI Cards -->
     <section class="kpi-grid" aria-label="Current outdoor conditions">
       <article class="kpi-card">
-        <span class="kpi-label">Temperature</span>
+        <span class="kpi-label" id="kpi-temp-label">Temperature</span>
         <div class="kpi-value" id="kpi-temp">—</div>
         <span class="kpi-sub" id="kpi-temp-sub">Outdoor sensor</span>
       </article>
       <article class="kpi-card">
-        <span class="kpi-label">Relative Humidity</span>
+        <span class="kpi-label" id="kpi-humidity-label">Relative Humidity</span>
         <div class="kpi-value" id="kpi-humidity">—</div>
-        <span class="kpi-sub">Outdoor air</span>
+        <span class="kpi-sub" id="kpi-humidity-sub">Outdoor air</span>
       </article>
       <article class="kpi-card">
-        <span class="kpi-label">Rainfall (24h)</span>
+        <span class="kpi-label" id="kpi-rain-label">Rainfall (24h)</span>
         <div class="kpi-value" id="kpi-rain-24h">—</div>
         <span class="kpi-sub" id="kpi-rain-sub">1h: — · Live: —</span>
       </article>
       <article class="kpi-card">
-        <span class="kpi-label">Wind &amp; Gusts</span>
+        <span class="kpi-label" id="kpi-wind-label">Wind &amp; Gusts</span>
         <div class="kpi-value wind-value">
           <span id="kpi-wind">—</span>
           <span id="kpi-wind-arrow" class="wind-arrow" title="Wind direction" aria-hidden="true">↑</span>
@@ -60,9 +67,9 @@
         <span class="kpi-sub" id="kpi-wind-sub">Gust: — · Dir: —</span>
       </article>
       <article class="kpi-card">
-        <span class="kpi-label">Air Pressure</span>
+        <span class="kpi-label" id="kpi-pressure-label">Air Pressure</span>
         <div class="kpi-value" id="kpi-pressure">—</div>
-        <span class="kpi-sub">Sea-level (hPa)</span>
+        <span class="kpi-sub" id="kpi-pressure-sub">Sea-level (hPa)</span>
       </article>
       <article class="kpi-card kpi-card-accent">
         <span class="kpi-label" id="kpi-gdd-label">Cumulative GDD</span>
@@ -74,13 +81,13 @@
     <!-- Range Selector & Controls -->
     <section class="controls-bar" aria-label="Time range controls">
       <div class="range-group" id="range-buttons" role="group" aria-label="Select time range">
-        <button type="button" class="range-btn active" data-range="72h">Last 72h</button>
-        <button type="button" class="range-btn" data-range="30d">Last 30 days</button>
+        <button type="button" class="range-btn active" data-range="72h" id="btn-range-72h">Last 72h</button>
+        <button type="button" class="range-btn" data-range="30d" id="btn-range-30d">Last 30 days</button>
       </div>
       <div class="controls-right">
         <label class="toggle-label">
           <input type="checkbox" id="toggle-thresholds" checked />
-          Show agronomic thresholds (+5 °C, 0 °C, 3 m/s)
+          <span id="toggle-thresholds-text">Show agronomic thresholds (+5 °C, 0 °C, 3 m/s)</span>
         </label>
         <span id="range-meta" class="range-meta">Loading…</span>
       </div>
@@ -90,7 +97,7 @@
     <section class="charts-grid" aria-label="Weather time series charts">
       <article class="chart-card">
         <div class="chart-header">
-          <h2>Temperature &amp; Relative Humidity</h2>
+          <h2 id="title-temp">Temperature &amp; Relative Humidity</h2>
           <span class="chart-hint" id="hint-temp">°C (left) · % RH (right)</span>
         </div>
         <div class="chart-wrap">
@@ -110,7 +117,7 @@
 
       <article class="chart-card">
         <div class="chart-header">
-          <h2>Wind Speed &amp; Gusts</h2>
+          <h2 id="title-wind">Wind Speed &amp; Gusts</h2>
           <span class="chart-hint" id="hint-wind">m/s · 3 m/s spraying guideline</span>
         </div>
         <div class="chart-wrap">
@@ -120,7 +127,7 @@
 
       <article class="chart-card">
         <div class="chart-header">
-          <h2>Barometric Pressure</h2>
+          <h2 id="title-pressure">Barometric Pressure</h2>
           <span class="chart-hint" id="hint-pressure">Sea-level hPa</span>
         </div>
         <div class="chart-wrap">
@@ -142,8 +149,8 @@
     <!-- Open Data Downloads & Python Snippet -->
     <section class="data-panel" aria-label="Direct data downloads and Python usage">
       <div class="data-panel-col">
-        <h2>Open Data Downloads</h2>
-        <p class="panel-desc">
+        <h2 id="downloads-title">Open Data Downloads</h2>
+        <p class="panel-desc" id="downloads-desc">
           Hourly outdoor observations in Zstd-compressed Apache Parquet (WMO UTC hour-ending timestamps, matching FMI <code>PT1H</code>).
         </p>
         <ul id="download-list" class="download-list">
@@ -152,7 +159,7 @@
       </div>
       <div class="data-panel-col">
         <div class="snippet-header">
-          <h2>Python / Google Colab Quickstart</h2>
+          <h2 id="snippet-title">Python / Google Colab Quickstart</h2>
           <button type="button" id="copy-snippet-btn" class="copy-btn">Copy snippet</button>
         </div>
         <pre class="code-block"><code id="python-snippet">import pandas as pd
@@ -164,8 +171,8 @@ print(df.tail())</code></pre>
 
   <footer class="site-footer">
     <div class="container">
-      <h3>Data Quality &amp; Measurement Notes</h3>
-      <ul class="caveats-list">
+      <h3 id="notes-title">Data Quality &amp; Measurement Notes</h3>
+      <ul class="caveats-list" id="notes-list">
         <li><strong>Winter precipitation:</strong> The Netatmo rain gauge is unheated and does not accurately measure snow or frozen precipitation.</li>
         <li><strong>Wind exposure:</strong> The wind gauge is in a partially sheltered farm setting and typically reads lower than open-field 10 m WMO stations.</li>
         <li><strong>Daytime sun exposure:</strong> Strong summer midday sunlight may cause slight warm bias on daytime temperature readings.</li>

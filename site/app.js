@@ -1,19 +1,26 @@
 import { parquetReadObjects } from "https://cdn.jsdelivr.net/npm/hyparquet@1.17.1/+esm";
 import { compressors } from "https://cdn.jsdelivr.net/npm/hyparquet-compressors@1.1.1/+esm";
+import { SUPPORTED_LANGS, TRANSLATIONS, detectInitialLang } from "./i18n.js";
 
 const HELSINKI_TZ = "Europe/Helsinki";
 const STALE_THRESHOLD_MS = 2 * 60 * 60 * 1000;
 const GDD_BASE_C = 5.0;
 
 const state = {
+  lang: detectInitialLang(),
   manifest: null,
   latest: null,
   latestYear: null,
+  gddSummary: null,
   activeRange: "72h",
   showThresholds: true,
   parquetCache: new Map(), // year -> normalized row[]
   charts: {},
 };
+
+function t() {
+  return TRANSLATIONS[state.lang] || TRANSLATIONS.en;
+}
 
 const helsinkiDateKeyFmt = new Intl.DateTimeFormat("sv-SE", {
   timeZone: HELSINKI_TZ,
@@ -33,7 +40,7 @@ function formatHelsinkiDateTime(dateInput) {
   if (!dateInput) return "—";
   const d = dateInput instanceof Date ? dateInput : new Date(dateInput);
   if (Number.isNaN(d.getTime())) return "—";
-  return new Intl.DateTimeFormat("fi-FI", {
+  return new Intl.DateTimeFormat(t().locale, {
     timeZone: HELSINKI_TZ,
     year: "numeric",
     month: "2-digit",
@@ -45,7 +52,7 @@ function formatHelsinkiDateTime(dateInput) {
 
 function formatAxisLabel(dateObj, spanDays) {
   if (spanDays <= 4) {
-    return new Intl.DateTimeFormat("en-GB", {
+    return new Intl.DateTimeFormat(t().locale, {
       timeZone: HELSINKI_TZ,
       month: "short",
       day: "numeric",
@@ -54,21 +61,16 @@ function formatAxisLabel(dateObj, spanDays) {
       hour12: false,
     }).format(dateObj);
   }
-  return new Intl.DateTimeFormat("en-GB", {
+  return new Intl.DateTimeFormat(t().locale, {
     timeZone: HELSINKI_TZ,
     month: "short",
     day: "numeric",
   }).format(dateObj);
 }
 
-const MONTH_SHORT = [
-  "Jan", "Feb", "Mar", "Apr", "May", "Jun",
-  "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-];
-
 function formatDayKeyLabel(dateKey) {
   const [y, m, d] = dateKey.split("-").map(Number);
-  return `${d} ${MONTH_SHORT[m - 1]} ${y}`;
+  return `${d} ${t().monthsShort[m - 1]} ${y}`;
 }
 
 function enumerateYearDateKeys(year) {
@@ -99,10 +101,66 @@ function fmtNum(val, decimals = 1, unit = "") {
 }
 
 function degToCompass(deg) {
-  if (deg === null || deg === undefined || Number.isNaN(Number(deg))) return "Calm";
-  const dirs = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
+  if (deg === null || deg === undefined || Number.isNaN(Number(deg))) return t().calm;
+  const dirs = t().compass;
   const idx = Math.round((((Number(deg) % 360) + 360) % 360) / 45) % 8;
   return `${dirs[idx]} ${Math.round(Number(deg))}°`;
+}
+
+function fmtInt(n) {
+  return Math.round(n).toLocaleString(t().locale);
+}
+
+function applyStaticTranslations() {
+  const tr = t();
+  document.documentElement.lang = state.lang;
+  document.title = tr.pageTitle;
+
+  document.querySelectorAll("#lang-switcher .lang-btn").forEach((btn) => {
+    const isActive = btn.dataset.lang === state.lang;
+    btn.classList.toggle("active", isActive);
+    btn.setAttribute("aria-pressed", String(isActive));
+  });
+
+  document.getElementById("station-title").textContent = tr.stationTitle;
+  document.getElementById("station-subtitle-prefix").textContent = tr.subtitlePrefix;
+  document.getElementById("last-updated-label").textContent = tr.lastUpdated;
+  document.getElementById("stale-badge").textContent = tr.staleBadge;
+
+  document.getElementById("kpi-temp-label").textContent = tr.kpiTemp;
+  document.getElementById("kpi-temp-sub").textContent = tr.kpiTempSub;
+  document.getElementById("kpi-humidity-label").textContent = tr.kpiHumidity;
+  document.getElementById("kpi-humidity-sub").textContent = tr.kpiHumiditySub;
+  document.getElementById("kpi-rain-label").textContent = tr.kpiRain24h;
+  document.getElementById("kpi-wind-label").textContent = tr.kpiWind;
+  document.getElementById("kpi-pressure-label").textContent = tr.kpiPressure;
+  document.getElementById("kpi-pressure-sub").textContent = tr.kpiPressureSub;
+  if (!state.gddSummary) {
+    document.getElementById("kpi-gdd-label").textContent = tr.kpiGddDefaultLabel;
+    document.getElementById("kpi-gdd-sub").textContent = tr.kpiGddLoading;
+  }
+
+  document.getElementById("btn-range-72h").textContent = tr.range72h;
+  document.getElementById("btn-range-30d").textContent = tr.range30d;
+  document.getElementById("toggle-thresholds-text").textContent = tr.toggleThresholds;
+
+  document.getElementById("title-temp").textContent = tr.chartTempTitle;
+  document.getElementById("title-wind").textContent = tr.chartWindTitle;
+  document.getElementById("title-pressure").textContent = tr.chartPressureTitle;
+
+  document.getElementById("downloads-title").textContent = tr.downloadsTitle;
+  document.getElementById("downloads-desc").innerHTML = tr.downloadsDescHtml;
+  document.getElementById("snippet-title").textContent = tr.snippetTitle;
+  document.getElementById("copy-snippet-btn").textContent = tr.copyBtn;
+
+  document.getElementById("notes-title").textContent = tr.notesTitle;
+  const notesList = document.getElementById("notes-list");
+  notesList.innerHTML = "";
+  for (const [heading, bodyHtml] of tr.notes) {
+    const li = document.createElement("li");
+    li.innerHTML = `<strong>${heading}</strong> ${bodyHtml}`;
+    notesList.appendChild(li);
+  }
 }
 
 function formatBytes(bytes) {
@@ -272,11 +330,12 @@ async function getRowsForRange(rangeKey) {
 // Rendering KPI Cards, Downloads & Range Buttons
 // ---------------------------------------------------------------------------
 function renderHeaderAndKpis(latest) {
+  const tr = t();
   const updatedStr = latest?.current?.time_utc || latest?.updated_utc;
   const updatedDate = updatedStr ? new Date(updatedStr) : null;
   document.getElementById("last-updated-time").textContent = updatedDate
     ? `${formatHelsinkiDateTime(updatedDate)} EET/EEST`
-    : "Unavailable";
+    : tr.unavailable;
 
   const staleBadge = document.getElementById("stale-badge");
   if (updatedDate && Date.now() - updatedDate.getTime() > STALE_THRESHOLD_MS) {
@@ -289,12 +348,16 @@ function renderHeaderAndKpis(latest) {
   document.getElementById("kpi-temp").textContent = fmtNum(cur.temp_c, 1, " °C");
   document.getElementById("kpi-humidity").textContent = fmtNum(cur.humidity_pct, 0, " %");
   document.getElementById("kpi-rain-24h").textContent = fmtNum(cur.rain_24h_mm, 1, " mm");
-  document.getElementById("kpi-rain-sub").textContent =
-    `1h: ${fmtNum(cur.rain_60min_mm, 1, " mm")} · Live: ${fmtNum(cur.rain_live_mm, 1, " mm")}`;
+  document.getElementById("kpi-rain-sub").textContent = tr.kpiRainSub(
+    fmtNum(cur.rain_60min_mm, 1, " mm"),
+    fmtNum(cur.rain_live_mm, 1, " mm")
+  );
 
   document.getElementById("kpi-wind").textContent = fmtNum(cur.wind_ms, 1, " m/s");
-  document.getElementById("kpi-wind-sub").textContent =
-    `Gust: ${fmtNum(cur.gust_ms, 1, " m/s")} · Dir: ${degToCompass(cur.wind_angle_deg)}`;
+  document.getElementById("kpi-wind-sub").textContent = tr.kpiWindSub(
+    fmtNum(cur.gust_ms, 1, " m/s"),
+    degToCompass(cur.wind_angle_deg)
+  );
 
   const arrowEl = document.getElementById("kpi-wind-arrow");
   if (cur.wind_angle_deg !== null && cur.wind_angle_deg !== undefined) {
@@ -311,20 +374,21 @@ function renderHeaderAndKpis(latest) {
   batRow.innerHTML = "";
   const batteries = cur.battery_percent || {};
   for (const [label, key] of [
-    ["Outdoor", "outdoor"],
-    ["Rain", "rain"],
-    ["Wind", "wind"],
+    [tr.batteryOutdoor, "outdoor"],
+    [tr.batteryRain, "rain"],
+    [tr.batteryWind, "wind"],
   ]) {
     const pct = batteries[key];
     if (pct === null || pct === undefined) continue;
     const pill = document.createElement("span");
     pill.className = `battery-pill${pct <= 20 ? " low" : ""}`;
-    pill.textContent = `${label} batt: ${pct}%`;
+    pill.textContent = `${label} ${tr.batterySuffix}: ${pct}%`;
     batRow.appendChild(pill);
   }
 }
 
 function renderRangeButtons(manifest) {
+  const tr = t();
   const container = document.getElementById("range-buttons");
   container.querySelectorAll("[data-year-btn]").forEach((btn) => btn.remove());
 
@@ -337,20 +401,24 @@ function renderRangeButtons(manifest) {
     btn.className = "range-btn";
     btn.dataset.range = String(f.year);
     btn.dataset.yearBtn = "true";
-    btn.textContent = f.year === state.latestYear ? `${f.year} (YTD)` : String(f.year);
+    btn.textContent = f.year === state.latestYear ? tr.yearYtd(f.year) : String(f.year);
+    if (state.activeRange === String(f.year)) {
+      btn.classList.add("active");
+    }
     container.appendChild(btn);
   }
 }
 
 function renderGddKpi(gddSummary) {
   if (!gddSummary) return;
-  const labelEl = document.getElementById("kpi-gdd-label");
-  const valEl = document.getElementById("kpi-gdd");
-  const subEl = document.getElementById("kpi-gdd-sub");
-
-  labelEl.textContent = `Cumulative GDD (${gddSummary.year})`;
-  valEl.textContent = `${Math.round(gddSummary.cumulative_gdd).toLocaleString()} °Cd`;
-  subEl.textContent = `Base +${gddSummary.base_c} °C · ${gddSummary.growing_days} growing days`;
+  state.gddSummary = gddSummary;
+  const tr = t();
+  document.getElementById("kpi-gdd-label").textContent = tr.kpiGddLabel(gddSummary.year);
+  document.getElementById("kpi-gdd").textContent = `${fmtInt(gddSummary.cumulative_gdd)} °Cd`;
+  document.getElementById("kpi-gdd-sub").textContent = tr.kpiGddSub(
+    gddSummary.base_c,
+    gddSummary.growing_days
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -566,6 +634,7 @@ function summarizeYearGdd(year, rows) {
 }
 
 function renderDownloadsAndSnippet(manifest) {
+  const tr = t();
   const list = document.getElementById("download-list");
   list.innerHTML = "";
 
@@ -576,7 +645,7 @@ function renderDownloadsAndSnippet(manifest) {
     const li = document.createElement("li");
     li.innerHTML = `
       <a href="./data/${f.path}" download>${f.path}</a>
-      <span class="file-meta">${f.rows.toLocaleString()} rows · ${formatBytes(f.bytes)}</span>
+      <span class="file-meta">${f.rows.toLocaleString(tr.locale)} ${tr.rowsLabel} · ${formatBytes(f.bytes)}</span>
     `;
     list.appendChild(li);
   }
@@ -585,7 +654,7 @@ function renderDownloadsAndSnippet(manifest) {
     const li = document.createElement("li");
     li.innerHTML = `
       <a href="./data/${jsonName}" target="_blank" rel="noopener">${jsonName}</a>
-      <span class="file-meta">JSON metadata / snapshot</span>
+      <span class="file-meta">${tr.jsonMetaLabel}</span>
     `;
     list.appendChild(li);
   }
@@ -647,6 +716,7 @@ function makeCommonOptions(xScaleOptions = {}) {
 
 function makeYearlyXAxisOptions(dateKeys) {
   const monthStartIndices = getMonthStartIndices(dateKeys);
+  const months = t().monthsShort;
   return {
     afterBuildTicks(axis) {
       axis.ticks = monthStartIndices.map((idx) => ({ value: idx }));
@@ -659,7 +729,7 @@ function makeYearlyXAxisOptions(dateKeys) {
         const key = dateKeys[value];
         if (!key) return "";
         const monthIdx = Number.parseInt(key.slice(5, 7), 10) - 1;
-        return MONTH_SHORT[monthIdx] || "";
+        return months[monthIdx] || "";
       },
     },
   };
@@ -672,11 +742,13 @@ function renderGddChart(year, agg) {
   }
   if (!window.Chart || !agg.daily.length) return;
 
+  const tr = t();
   const series = agg.daily;
-  document.getElementById("title-gdd").textContent =
-    `Cumulative Growing Degree Days — ${year} (Base +${GDD_BASE_C} °C)`;
-  document.getElementById("hint-gdd").textContent =
-    `Total: ${Math.round(agg.totalGdd).toLocaleString()} °Cd · ${agg.growingDays} growing days · Σ max(0, Tmean − 5 °C)`;
+  document.getElementById("title-gdd").textContent = tr.chartGddTitle(year, GDD_BASE_C);
+  document.getElementById("hint-gdd").textContent = tr.hintGdd(
+    fmtInt(agg.totalGdd),
+    agg.growingDays
+  );
 
   const common = makeCommonOptions(makeYearlyXAxisOptions(agg.dateKeys));
   state.charts.gdd = new window.Chart(document.getElementById("chart-gdd"), {
@@ -686,7 +758,7 @@ function renderGddChart(year, agg) {
       datasets: [
         {
           type: "line",
-          label: "Cumulative GDD (°Cd)",
+          label: tr.dsGddCum,
           data: series.map((d) => d.cum_gdd),
           borderColor: "#15803d",
           backgroundColor: "rgba(21, 128, 61, 0.14)",
@@ -698,7 +770,7 @@ function renderGddChart(year, agg) {
         },
         {
           type: "bar",
-          label: "Daily GDD (°Cd/day)",
+          label: tr.dsGddDaily,
           data: series.map((d) => d.gdd_day),
           backgroundColor: "rgba(234, 88, 12, 0.45)",
           borderColor: "#ea580c",
@@ -714,13 +786,13 @@ function renderGddChart(year, agg) {
         y: {
           beginAtZero: true,
           position: "left",
-          title: { display: true, text: "Cumulative °Cd" },
+          title: { display: true, text: tr.axisGddCum },
         },
         y1: {
           beginAtZero: true,
           position: "right",
           grid: { drawOnChartArea: false },
-          title: { display: true, text: "Daily °Cd" },
+          title: { display: true, text: tr.axisGddDaily },
         },
       },
     },
@@ -729,12 +801,13 @@ function renderGddChart(year, agg) {
 
 function renderCharts(rows, rangeKey) {
   destroyCharts();
+  const tr = t();
   if (!window.Chart) {
-    showError("Chart.js failed to load from CDN.");
+    showError(tr.errChartJs);
     return;
   }
   if (!rows.length) {
-    document.getElementById("range-meta").textContent = "No hourly observations in selected range.";
+    document.getElementById("range-meta").textContent = tr.noRows;
     return;
   }
 
@@ -748,14 +821,11 @@ function renderCharts(rows, rangeKey) {
     const labels = series.map((d) => d.label);
     const common = makeCommonOptions(makeYearlyXAxisOptions(agg.dateKeys));
 
-    document.getElementById("hint-temp").textContent =
-      "Daily mean & min–max band (°C) · Daily mean % RH";
-    document.getElementById("title-rain").textContent = "Daily & Cumulative Rainfall";
-    document.getElementById("hint-rain").textContent =
-      "Daily total mm (bars) · Cumulative mm (line)";
-    document.getElementById("hint-wind").textContent =
-      "Daily mean wind & daily max gust (m/s)";
-    document.getElementById("hint-pressure").textContent = "Daily mean sea-level hPa";
+    document.getElementById("hint-temp").textContent = tr.hintTempDaily;
+    document.getElementById("title-rain").textContent = tr.chartRainDailyTitle;
+    document.getElementById("hint-rain").textContent = tr.hintRainDaily;
+    document.getElementById("hint-wind").textContent = tr.hintWindDaily;
+    document.getElementById("hint-pressure").textContent = tr.hintPressureDaily;
 
     // 1. Temperature (Daily Mean + Min–Max Band) & Daily Mean Humidity
     state.charts.tempHumidity = new window.Chart(
@@ -766,7 +836,7 @@ function renderCharts(rows, rangeKey) {
           labels,
           datasets: [
             {
-              label: "Daily Max (°C)",
+              label: tr.dsTempMax,
               data: series.map((d) => d.temp_max),
               borderColor: "rgba(220, 38, 38, 0.28)",
               backgroundColor: "rgba(220, 38, 38, 0.13)",
@@ -777,7 +847,7 @@ function renderCharts(rows, rangeKey) {
               yAxisID: "y",
             },
             {
-              label: "Daily Min (°C)",
+              label: tr.dsTempMin,
               data: series.map((d) => d.temp_min),
               borderColor: "rgba(220, 38, 38, 0.28)",
               backgroundColor: "transparent",
@@ -788,7 +858,7 @@ function renderCharts(rows, rangeKey) {
               yAxisID: "y",
             },
             {
-              label: "Daily Mean Temp (°C)",
+              label: tr.dsTempMean,
               data: series.map((d) => d.temp_mean),
               borderColor: "#dc2626",
               backgroundColor: "transparent",
@@ -798,7 +868,7 @@ function renderCharts(rows, rangeKey) {
               yAxisID: "y",
             },
             {
-              label: "Daily Mean RH (%)",
+              label: tr.dsHumidityMean,
               data: series.map((d) => d.humidity_mean),
               borderColor: "rgba(37, 99, 235, 0.55)",
               backgroundColor: "transparent",
@@ -816,8 +886,8 @@ function renderCharts(rows, rangeKey) {
             referenceLines: {
               enabled: state.showThresholds,
               lines: [
-                { value: 5, scaleId: "y", color: "#15803d", label: "+5 °C growing" },
-                { value: 0, scaleId: "y", color: "#0284c7", label: "0 °C frost" },
+                { value: 5, scaleId: "y", color: "#15803d", label: tr.refGrowing },
+                { value: 0, scaleId: "y", color: "#0284c7", label: tr.refFrost },
               ],
             },
           },
@@ -850,7 +920,7 @@ function renderCharts(rows, rangeKey) {
         datasets: [
           {
             type: "bar",
-            label: "Daily Rain (mm)",
+            label: tr.dsRainDaily,
             data: series.map((d) => d.rain_day),
             backgroundColor: "rgba(37, 99, 235, 0.6)",
             borderColor: "#2563eb",
@@ -859,7 +929,7 @@ function renderCharts(rows, rangeKey) {
           },
           {
             type: "line",
-            label: "Cumulative Rain (mm)",
+            label: tr.dsRainCum,
             data: series.map((d) => d.cum_rain),
             borderColor: "#0f766e",
             backgroundColor: "transparent",
@@ -877,13 +947,13 @@ function renderCharts(rows, rangeKey) {
           y: {
             beginAtZero: true,
             position: "left",
-            title: { display: true, text: "mm / day" },
+            title: { display: true, text: tr.axisRainDaily },
           },
           y1: {
             beginAtZero: true,
             position: "right",
             grid: { drawOnChartArea: false },
-            title: { display: true, text: "Total mm" },
+            title: { display: true, text: tr.axisRainTotal },
           },
         },
       },
@@ -896,7 +966,7 @@ function renderCharts(rows, rangeKey) {
         labels,
         datasets: [
           {
-            label: "Daily Mean Wind (m/s)",
+            label: tr.dsWindDailyMean,
             data: series.map((d) => d.wind_mean),
             borderColor: "#1d6f42",
             backgroundColor: "rgba(29, 111, 66, 0.12)",
@@ -906,7 +976,7 @@ function renderCharts(rows, rangeKey) {
             tension: 0.2,
           },
           {
-            label: "Daily Max Gust (m/s)",
+            label: tr.dsGustDailyMax,
             data: series.map((d) => d.gust_max),
             borderColor: "#d97706",
             backgroundColor: "transparent",
@@ -922,7 +992,7 @@ function renderCharts(rows, rangeKey) {
           ...common.plugins,
           referenceLines: {
             enabled: state.showThresholds,
-            lines: [{ value: 3, scaleId: "y", color: "#b45309", label: "3 m/s spraying" }],
+            lines: [{ value: 3, scaleId: "y", color: "#b45309", label: tr.refSpraying }],
           },
         },
         scales: {
@@ -943,7 +1013,7 @@ function renderCharts(rows, rangeKey) {
         labels,
         datasets: [
           {
-            label: "Daily Mean Pressure (hPa)",
+            label: tr.dsPressureDaily,
             data: series.map((d) => d.pressure_mean),
             borderColor: "#4f46e5",
             backgroundColor: "rgba(79, 70, 229, 0.08)",
@@ -968,8 +1038,13 @@ function renderCharts(rows, rangeKey) {
     // 5. Cumulative GDD for selected year (full Jan–Dec aligned)
     renderGddChart(yearNum, agg);
 
-    document.getElementById("range-meta").textContent =
-      `${yearNum} Jan–Dec (${agg.daysWithData} days with data · ${rows.length.toLocaleString()} h) · Rain: ${agg.totalRain.toFixed(1)} mm · GDD: ${Math.round(agg.totalGdd).toLocaleString()} °Cd`;
+    document.getElementById("range-meta").textContent = tr.rangeMetaYearly(
+      yearNum,
+      agg.daysWithData,
+      rows.length.toLocaleString(tr.locale),
+      agg.totalRain.toFixed(1),
+      fmtInt(agg.totalGdd)
+    );
     return;
   }
 
@@ -990,15 +1065,15 @@ function renderCharts(rows, rangeKey) {
     },
   });
 
-  document.getElementById("hint-temp").textContent = "Hourly °C (left) · % RH (right)";
+  document.getElementById("hint-temp").textContent = tr.hintTempHourly;
   document.getElementById("title-rain").textContent = is30d
-    ? "6-Hour & Cumulative Rainfall"
-    : "Hourly & Cumulative Rainfall";
+    ? tr.chartRain6hTitle
+    : tr.chartRainHourlyTitle;
   document.getElementById("hint-rain").textContent = is30d
-    ? "6h total mm (bars) · Cumulative mm (line)"
-    : "Hourly mm (bars) · Cumulative mm (line)";
-  document.getElementById("hint-wind").textContent = "Hourly m/s · 3 m/s spraying guideline";
-  document.getElementById("hint-pressure").textContent = "Hourly sea-level hPa";
+    ? tr.hintRain6h
+    : tr.hintRainHourly;
+  document.getElementById("hint-wind").textContent = tr.hintWindHourly;
+  document.getElementById("hint-pressure").textContent = tr.hintPressureHourly;
 
   // 1. Temperature & Humidity
   state.charts.tempHumidity = new window.Chart(
@@ -1009,7 +1084,7 @@ function renderCharts(rows, rangeKey) {
         labels,
         datasets: [
           {
-            label: "Temperature (°C)",
+            label: tr.dsTemp,
             data: hourlySeries.map((r) => r.temp_c),
             borderColor: "#dc2626",
             backgroundColor: "rgba(220, 38, 38, 0.08)",
@@ -1019,7 +1094,7 @@ function renderCharts(rows, rangeKey) {
             yAxisID: "y",
           },
           {
-            label: "Humidity (%)",
+            label: tr.dsHumidity,
             data: hourlySeries.map((r) => r.humidity_pct),
             borderColor: "rgba(37, 99, 235, 0.65)",
             backgroundColor: "transparent",
@@ -1037,8 +1112,8 @@ function renderCharts(rows, rangeKey) {
           referenceLines: {
             enabled: state.showThresholds,
             lines: [
-              { value: 5, scaleId: "y", color: "#15803d", label: "+5 °C growing" },
-              { value: 0, scaleId: "y", color: "#0284c7", label: "0 °C frost" },
+              { value: 5, scaleId: "y", color: "#15803d", label: tr.refGrowing },
+              { value: 0, scaleId: "y", color: "#0284c7", label: tr.refFrost },
             ],
           },
         },
@@ -1072,7 +1147,7 @@ function renderCharts(rows, rangeKey) {
       datasets: [
         {
           type: "bar",
-          label: is30d ? "6h Rain (mm)" : "Hourly Rain (mm)",
+          label: is30d ? tr.dsRain6h : tr.dsRainHourly,
           data: is30d ? rainBuckets.map((b) => b.rain) : hourlySeries.map((r) => r.rain_mm),
           backgroundColor: "rgba(37, 99, 235, 0.6)",
           borderColor: "#2563eb",
@@ -1081,7 +1156,7 @@ function renderCharts(rows, rangeKey) {
         },
         {
           type: "line",
-          label: "Cumulative Rain (mm)",
+          label: tr.dsRainCum,
           data: is30d ? rainBuckets.map((b) => b.cumRain) : hourlySeries.map((r) => r.cum_rain_mm),
           borderColor: "#0f766e",
           backgroundColor: "transparent",
@@ -1099,13 +1174,13 @@ function renderCharts(rows, rangeKey) {
         y: {
           beginAtZero: true,
           position: "left",
-          title: { display: true, text: is30d ? "mm / 6h" : "mm / h" },
+          title: { display: true, text: is30d ? tr.axisRain6h : tr.axisRainHourly },
         },
         y1: {
           beginAtZero: true,
           position: "right",
           grid: { drawOnChartArea: false },
-          title: { display: true, text: "Total mm" },
+          title: { display: true, text: tr.axisRainTotal },
         },
       },
     },
@@ -1118,7 +1193,7 @@ function renderCharts(rows, rangeKey) {
       labels,
       datasets: [
         {
-          label: "Wind Mean (m/s)",
+          label: tr.dsWindMean,
           data: hourlySeries.map((r) => r.wind_ms),
           borderColor: "#1d6f42",
           backgroundColor: "rgba(29, 111, 66, 0.12)",
@@ -1128,7 +1203,7 @@ function renderCharts(rows, rangeKey) {
           tension: 0.2,
         },
         {
-          label: "Gust Max (m/s)",
+          label: tr.dsGustMax,
           data: hourlySeries.map((r) => r.gust_ms),
           borderColor: "#d97706",
           backgroundColor: "transparent",
@@ -1145,7 +1220,7 @@ function renderCharts(rows, rangeKey) {
         ...common.plugins,
         referenceLines: {
           enabled: state.showThresholds,
-          lines: [{ value: 3, scaleId: "y", color: "#b45309", label: "3 m/s spraying" }],
+          lines: [{ value: 3, scaleId: "y", color: "#b45309", label: tr.refSpraying }],
         },
       },
       scales: {
@@ -1166,7 +1241,7 @@ function renderCharts(rows, rangeKey) {
       labels,
       datasets: [
         {
-          label: "Pressure (hPa)",
+          label: tr.dsPressure,
           data: hourlySeries.map((r) => r.pressure_hpa),
           borderColor: "#4f46e5",
           backgroundColor: "rgba(79, 70, 229, 0.08)",
@@ -1188,8 +1263,10 @@ function renderCharts(rows, rangeKey) {
     },
   });
 
-  document.getElementById("range-meta").textContent =
-    `${rows.length.toLocaleString()} hourly rows · Total rain: ${totalRain.toFixed(1)} mm`;
+  document.getElementById("range-meta").textContent = tr.rangeMetaHourly(
+    rows.length.toLocaleString(tr.locale),
+    totalRain.toFixed(1)
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -1211,6 +1288,31 @@ async function ensureCurrentYearGddDisplay() {
   }
 }
 
+async function setLanguage(lang) {
+  if (!SUPPORTED_LANGS.includes(lang)) return;
+  state.lang = lang;
+  try {
+    localStorage.setItem("mustiala-lang", lang);
+  } catch {
+    // ignore storage errors
+  }
+
+  applyStaticTranslations();
+  if (state.latest) {
+    renderHeaderAndKpis(state.latest);
+  }
+  if (state.gddSummary) {
+    renderGddKpi(state.gddSummary);
+  }
+  if (state.manifest) {
+    renderRangeButtons(state.manifest);
+    renderDownloadsAndSnippet(state.manifest);
+  }
+  if (state.latest) {
+    await selectRange(state.activeRange);
+  }
+}
+
 async function selectRange(rangeKey) {
   state.activeRange = rangeKey;
   document.querySelectorAll("#range-buttons .range-btn").forEach((btn) => {
@@ -1218,7 +1320,7 @@ async function selectRange(rangeKey) {
   });
 
   const metaEl = document.getElementById("range-meta");
-  metaEl.textContent = "Loading data…";
+  metaEl.textContent = t().loadingData;
   clearError();
 
   try {
@@ -1229,12 +1331,20 @@ async function selectRange(rangeKey) {
     }
   } catch (err) {
     console.error("Failed to load range:", err);
-    showError(`Could not load weather data for "${rangeKey}": ${err.message}`);
-    metaEl.textContent = "Load failed";
+    showError(t().errRangeLoad(rangeKey, err.message));
+    metaEl.textContent = t().loadFailed;
   }
 }
 
 async function init() {
+  applyStaticTranslations();
+
+  document.getElementById("lang-switcher").addEventListener("click", (evt) => {
+    const btn = evt.target.closest(".lang-btn");
+    if (!btn) return;
+    setLanguage(btn.dataset.lang);
+  });
+
   document.getElementById("range-buttons").addEventListener("click", (evt) => {
     const btn = evt.target.closest(".range-btn");
     if (!btn) return;
@@ -1251,12 +1361,12 @@ async function init() {
     const btn = document.getElementById("copy-snippet-btn");
     try {
       await navigator.clipboard.writeText(text);
-      btn.textContent = "Copied!";
+      btn.textContent = t().copiedBtn;
       setTimeout(() => {
-        btn.textContent = "Copy snippet";
+        btn.textContent = t().copyBtn;
       }, 1800);
     } catch {
-      btn.textContent = "Copy failed";
+      btn.textContent = t().copyFailedBtn;
     }
   });
 
@@ -1267,9 +1377,7 @@ async function init() {
     ]);
 
     if (!latestResp.ok) {
-      throw new Error(
-        `latest.json not found (HTTP ${latestResp.status}). Run the GitHub Actions sync workflow to populate the data archive.`
-      );
+      throw new Error(t().errLatestMissing(latestResp.status));
     }
 
     state.latest = await latestResp.json();
