@@ -921,7 +921,7 @@ def generate_gdd_svg(
         label_x = ex - 8 if ex > pl + pw - 95 else ex + 8
         anchor = "end" if ex > pl + pw - 95 else "start"
         end_marker_svg = (
-            f'<circle cx="{ex:.1f}" cy="{ey:.1f}" r="4" fill="#15803d" stroke="#ffffff" stroke-width="1.6"/>'
+            f'<circle cx="{ex:.1f}" cy="{ey:.1f}" r="4" class="end-dot"/>'
             f'<text x="{label_x:.1f}" y="{max(pt + 14, ey - 8):.1f}" text-anchor="{anchor}" class="end-lbl">'
             f"{total_str} °Cd</text>"
         )
@@ -958,7 +958,7 @@ def generate_gdd_svg(
 <title id="gdd-title">{html.escape(title_text)}</title>
 <desc id="gdd-desc">{html.escape(subtitle_text)}</desc>
 <style>
-  svg {{ font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: #ffffff; max-width: 100%; height: auto; }}
+  svg {{ font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: transparent; max-width: 100%; height: auto; color-scheme: light dark; }}
   .card {{ fill: #ffffff; stroke: #dde3ea; stroke-width: 1; }}
   .title {{ font-size: 16px; font-weight: 700; fill: #18222f; }}
   .sub {{ font-size: 11.5px; fill: #556575; }}
@@ -973,14 +973,35 @@ def generate_gdd_svg(
   .bars {{ fill: none; stroke: rgba(234, 88, 12, 0.5); stroke-width: {bar_w:.2f}; }}
   .area {{ fill: rgba(21, 128, 61, 0.13); }}
   .curve {{ fill: none; stroke: #15803d; stroke-width: 2.2; stroke-linejoin: round; stroke-linecap: round; }}
+  .leg-curve {{ stroke: #15803d; stroke-width: 2.4; }}
+  .leg-bar {{ fill: rgba(234, 88, 12, 0.55); }}
+  .end-dot {{ fill: #15803d; stroke: #ffffff; stroke-width: 1.6; }}
   .end-lbl {{ font-size: 11.5px; font-weight: 700; fill: #15803d; }}
   .leg {{ font-size: 10.5px; fill: #475569; }}
   .m-hit {{ fill: transparent; pointer-events: all; cursor: crosshair; }}
   .m-hit:hover {{ fill: rgba(21, 128, 61, 0.03); }}
   .xhair {{ stroke: #334155; stroke-width: 1; stroke-dasharray: 3,3; pointer-events: none; }}
-  .tip-box {{ fill: rgba(15, 23, 42, 0.94); rx: 6; ry: 6; }}
+  .tip-box {{ fill: rgba(15, 23, 42, 0.94); stroke: rgba(148, 163, 184, 0.25); stroke-width: 0.8; rx: 6; ry: 6; }}
   .tip-h {{ font-size: 11px; font-weight: 700; fill: #f8fafc; }}
   .tip-r {{ font-size: 10.5px; fill: #cbd5e1; }}
+  @media (prefers-color-scheme: dark) {{
+    .card {{ fill: #1e293b; stroke: #334155; }}
+    .title {{ fill: #f1f5f9; }}
+    .sub, .ax-lbl, .leg {{ fill: #94a3b8; }}
+    .ax-title {{ fill: #cbd5e1; }}
+    .badge-bg {{ fill: rgba(52, 211, 153, 0.14); stroke: rgba(52, 211, 153, 0.35); }}
+    .badge-txt, .end-lbl {{ fill: #34d399; }}
+    .grid-h, .grid-v {{ stroke: #334155; }}
+    .tick, .axis {{ stroke: #475569; }}
+    .bars {{ stroke: rgba(251, 146, 60, 0.58); }}
+    .leg-bar {{ fill: rgba(251, 146, 60, 0.65); }}
+    .area {{ fill: rgba(52, 211, 153, 0.16); }}
+    .curve, .leg-curve {{ stroke: #34d399; }}
+    .end-dot {{ fill: #34d399; stroke: #1e293b; }}
+    .m-hit:hover {{ fill: rgba(52, 211, 153, 0.06); }}
+    .xhair {{ stroke: #cbd5e1; }}
+    .tip-box {{ fill: rgba(2, 6, 23, 0.96); stroke: #475569; }}
+  }}
 </style>
 <rect x="0.5" y="0.5" width="{w - 1}" height="{h - 1}" rx="12" class="card"/>
 <text x="20" y="28" class="title">{html.escape(title_text)}</text>
@@ -989,9 +1010,9 @@ def generate_gdd_svg(
 <text x="{w - 77}" y="34" text-anchor="middle" class="badge-txt">{total_str} °Cd</text>
 
 <g class="legend" transform="translate({pl}, 60)">
-  <line x1="0" y1="0" x2="14" y2="0" stroke="#15803d" stroke-width="2.4"/>
+  <line x1="0" y1="0" x2="14" y2="0" class="leg-curve"/>
   <text x="19" y="3.5" class="leg">{html.escape(tr["leg_cum"])}</text>
-  <rect x="178" y="-5" width="11" height="10" rx="2" fill="rgba(234, 88, 12, 0.55)"/>
+  <rect x="178" y="-5" width="11" height="10" rx="2" class="leg-bar"/>
   <text x="194" y="3.5" class="leg">{html.escape(tr["leg_day"])}</text>
 </g>
 
@@ -1013,7 +1034,7 @@ def generate_gdd_svg(
 
 <g id="hover-layer" display="none" style="pointer-events:none">
   <line id="xhair" x1="{pl}" y1="{pt}" x2="{pl}" y2="{pt + ph}" class="xhair"/>
-  <circle id="xdot" cx="{pl}" cy="{pt + ph}" r="4.5" fill="#15803d" stroke="#ffffff" stroke-width="1.8"/>
+  <circle id="xdot" cx="{pl}" cy="{pt + ph}" r="4.5" class="end-dot"/>
   <g id="tip" transform="translate({pl + 10}, {pt + 8})">
     <rect width="176" height="68" rx="6" ry="6" class="tip-box"/>
     <text id="tip-date" x="10" y="17" class="tip-h"></text>

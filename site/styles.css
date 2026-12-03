@@ -1,4 +1,5 @@
 :root {
+  color-scheme: light dark;
   --bg: #f4f6f8;
   --surface: #ffffff;
   --surface-alt: #f8fafc;
@@ -7,13 +8,40 @@
   --text-muted: #556575;
   --accent: #1d6f42;
   --accent-soft: #e6f4ec;
+  --accent-border: #b7dfc7;
+  --accent-grad-end: #f4fbf7;
+  --accent-btn-text: #ffffff;
   --blue: #2563eb;
   --warn-bg: #fef3c7;
   --warn-text: #92400e;
   --err-bg: #fee2e2;
   --err-text: #991b1b;
+  --err-border: #fca5a5;
   --radius: 12px;
   --shadow: 0 1px 3px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0f172a;
+    --surface: #1e293b;
+    --surface-alt: #0f172a;
+    --border: #334155;
+    --text: #f1f5f9;
+    --text-muted: #94a3b8;
+    --accent: #34d399;
+    --accent-soft: rgba(52, 211, 153, 0.14);
+    --accent-border: rgba(52, 211, 153, 0.35);
+    --accent-grad-end: #172a2a;
+    --accent-btn-text: #06281c;
+    --blue: #60a5fa;
+    --warn-bg: rgba(245, 158, 11, 0.16);
+    --warn-text: #fcd34d;
+    --err-bg: rgba(239, 68, 68, 0.18);
+    --err-text: #fca5a5;
+    --err-border: rgba(248, 113, 113, 0.45);
+    --shadow: 0 1px 3px rgba(0, 0, 0, 0.35), 0 1px 2px rgba(0, 0, 0, 0.25);
+  }
 }
 
 * {
@@ -108,7 +136,7 @@ body {
 
 .lang-btn.active {
   background: var(--accent);
-  color: #ffffff;
+  color: var(--accent-btn-text);
 }
 
 .status-label {
@@ -161,7 +189,7 @@ body {
   border-radius: var(--radius);
   background: var(--err-bg);
   color: var(--err-text);
-  border: 1px solid #fca5a5;
+  border: 1px solid var(--err-border);
   font-size: 0.92rem;
 }
 
@@ -185,8 +213,8 @@ body {
 }
 
 .kpi-card-accent {
-  border-color: #b7dfc7;
-  background: linear-gradient(180deg, #ffffff 0%, #f4fbf7 100%);
+  border-color: var(--accent-border);
+  background: linear-gradient(180deg, var(--surface) 0%, var(--accent-grad-end) 100%);
 }
 
 .kpi-card-accent .kpi-value {
@@ -274,7 +302,7 @@ body {
 .range-btn.active {
   background: var(--accent);
   border-color: var(--accent);
-  color: #ffffff;
+  color: var(--accent-btn-text);
 }
 
 .controls-right {
@@ -432,8 +460,9 @@ body {
 .code-block {
   margin: 0;
   padding: 0.9rem 1rem;
-  background: #0f172a;
+  background: #0b1120;
   color: #e2e8f0;
+  border: 1px solid var(--border);
   border-radius: 8px;
   overflow-x: auto;
   font-size: 0.84rem;

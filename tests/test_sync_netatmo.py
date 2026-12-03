@@ -348,6 +348,7 @@ def test_generate_gdd_svg_valid_and_compact(tmp_path: Path):
         root = ET.fromstring(svg_text)
         assert root.tag.endswith("svg")
         assert expected_titles[lang] in svg_text
+        assert "prefers-color-scheme: dark" in svg_text
         assert "hit-area" in svg_text
         assert "pointermove" in svg_text
         # Compact size check (< 35 KB uncompressed for a full 365-day year)

@@ -22,6 +22,39 @@ function t() {
   return TRANSLATIONS[state.lang] || TRANSLATIONS.en;
 }
 
+const darkModeMedia = window.matchMedia("(prefers-color-scheme: dark)");
+
+function getChartTheme() {
+  const dark = darkModeMedia.matches;
+  return {
+    dark,
+    text: dark ? "#cbd5e1" : "#475569",
+    grid: dark ? "rgba(148, 163, 184, 0.16)" : "rgba(148, 163, 184, 0.16)",
+    border: dark ? "#475569" : "#cbd5e1",
+    tick: dark ? "#64748b" : "#94a3b8",
+    pillBg: dark ? "rgba(15, 23, 42, 0.88)" : "rgba(255, 255, 255, 0.88)",
+    temp: dark ? "#f87171" : "#dc2626",
+    tempFill: dark ? "rgba(248, 113, 113, 0.15)" : "rgba(220, 38, 38, 0.13)",
+    tempBandBorder: dark ? "rgba(248, 113, 113, 0.35)" : "rgba(220, 38, 38, 0.28)",
+    humidity: dark ? "rgba(96, 165, 250, 0.72)" : "rgba(37, 99, 235, 0.6)",
+    rainBar: dark ? "rgba(96, 165, 250, 0.62)" : "rgba(37, 99, 235, 0.6)",
+    rainBarBorder: dark ? "#60a5fa" : "#2563eb",
+    rainCum: dark ? "#2dd4bf" : "#0f766e",
+    wind: dark ? "#34d399" : "#1d6f42",
+    windFill: dark ? "rgba(52, 211, 153, 0.14)" : "rgba(29, 111, 66, 0.12)",
+    gust: dark ? "#fbbf24" : "#d97706",
+    pressure: dark ? "#818cf8" : "#4f46e5",
+    pressureFill: dark ? "rgba(129, 140, 248, 0.14)" : "rgba(79, 70, 229, 0.08)",
+    gddCum: dark ? "#34d399" : "#15803d",
+    gddCumFill: dark ? "rgba(52, 211, 153, 0.16)" : "rgba(21, 128, 61, 0.14)",
+    gddDay: dark ? "rgba(251, 146, 60, 0.55)" : "rgba(234, 88, 12, 0.45)",
+    gddDayBorder: dark ? "#fb923c" : "#ea580c",
+    refGrowing: dark ? "#4ade80" : "#15803d",
+    refFrost: dark ? "#38bdf8" : "#0284c7",
+    refSpraying: dark ? "#fbbf24" : "#b45309",
+  };
+}
+
 const helsinkiDateKeyFmt = new Intl.DateTimeFormat("sv-SE", {
   timeZone: HELSINKI_TZ,
   year: "numeric",
@@ -219,7 +252,7 @@ const referenceLinesPlugin = {
         const boxX = chartArea.right - boxW - 6;
         const boxY = Math.max(chartArea.top + 2, yPos - boxH - 2);
 
-        ctx.fillStyle = "rgba(255, 255, 255, 0.88)";
+        ctx.fillStyle = getChartTheme().pillBg;
         ctx.beginPath();
         if (typeof ctx.roundRect === "function") {
           ctx.roundRect(boxX, boxY, boxW, boxH, 4);
@@ -692,6 +725,7 @@ function destroyCharts() {
 }
 
 function makeCommonOptions(xScaleOptions = {}) {
+  const th = getChartTheme();
   return {
     responsive: true,
     maintainAspectRatio: false,
@@ -702,6 +736,7 @@ function makeCommonOptions(xScaleOptions = {}) {
       legend: {
         position: "top",
         labels: {
+          color: th.text,
           boxWidth: 12,
           usePointStyle: true,
           font: { size: 11 },
@@ -710,16 +745,17 @@ function makeCommonOptions(xScaleOptions = {}) {
     },
     scales: {
       x: {
-        border: { display: true, color: "#cbd5e1" },
+        border: { display: true, color: th.border },
         grid: {
           display: true,
           drawOnChartArea: true,
           drawTicks: true,
           tickLength: 6,
-          tickColor: "#94a3b8",
-          color: "rgba(148, 163, 184, 0.16)",
+          tickColor: th.tick,
+          color: th.grid,
         },
         ticks: {
+          color: th.text,
           maxTicksLimit: 8,
           maxRotation: 0,
           autoSkip: true,
@@ -731,7 +767,19 @@ function makeCommonOptions(xScaleOptions = {}) {
   };
 }
 
+function makeYAxisOptions(titleText, extra = {}) {
+  const th = getChartTheme();
+  return {
+    border: { display: false },
+    grid: { color: th.grid },
+    ticks: { color: th.text, font: { size: 11 } },
+    title: { display: true, text: titleText, color: th.text },
+    ...extra,
+  };
+}
+
 function makeYearlyXAxisOptions(dateKeys) {
+  const th = getChartTheme();
   const monthStartIndices = getMonthStartIndices(dateKeys);
   const months = t().monthsShort;
   return {
@@ -739,6 +787,7 @@ function makeYearlyXAxisOptions(dateKeys) {
       axis.ticks = monthStartIndices.map((idx) => ({ value: idx }));
     },
     ticks: {
+      color: th.text,
       autoSkip: false,
       maxRotation: 0,
       font: { size: 11 },
@@ -760,6 +809,7 @@ function renderGddChart(year, agg) {
   if (!window.Chart || !agg.daily.length) return;
 
   const tr = t();
+  const th = getChartTheme();
   const series = agg.daily;
   document.getElementById("title-gdd").textContent = tr.chartGddTitle(year, GDD_BASE_C);
   document.getElementById("hint-gdd").textContent = tr.hintGdd(
@@ -777,8 +827,8 @@ function renderGddChart(year, agg) {
           type: "line",
           label: tr.dsGddCum,
           data: series.map((d) => d.cum_gdd),
-          borderColor: "#15803d",
-          backgroundColor: "rgba(21, 128, 61, 0.14)",
+          borderColor: th.gddCum,
+          backgroundColor: th.gddCumFill,
           fill: true,
           borderWidth: 2.2,
           pointRadius: 0,
@@ -789,8 +839,8 @@ function renderGddChart(year, agg) {
           type: "bar",
           label: tr.dsGddDaily,
           data: series.map((d) => d.gdd_day),
-          backgroundColor: "rgba(234, 88, 12, 0.45)",
-          borderColor: "#ea580c",
+          backgroundColor: th.gddDay,
+          borderColor: th.gddDayBorder,
           borderWidth: 0.5,
           yAxisID: "y1",
         },
@@ -800,17 +850,12 @@ function renderGddChart(year, agg) {
       ...common,
       scales: {
         x: common.scales.x,
-        y: {
-          beginAtZero: true,
-          position: "left",
-          title: { display: true, text: tr.axisGddCum },
-        },
-        y1: {
+        y: makeYAxisOptions(tr.axisGddCum, { beginAtZero: true, position: "left" }),
+        y1: makeYAxisOptions(tr.axisGddDaily, {
           beginAtZero: true,
           position: "right",
           grid: { drawOnChartArea: false },
-          title: { display: true, text: tr.axisGddDaily },
-        },
+        }),
       },
     },
   });
@@ -819,6 +864,7 @@ function renderGddChart(year, agg) {
 function renderCharts(rows, rangeKey) {
   destroyCharts();
   const tr = t();
+  const th = getChartTheme();
   if (!window.Chart) {
     showError(tr.errChartJs);
     return;
@@ -855,8 +901,8 @@ function renderCharts(rows, rangeKey) {
             {
               label: tr.dsTempMax,
               data: series.map((d) => d.temp_max),
-              borderColor: "rgba(220, 38, 38, 0.28)",
-              backgroundColor: "rgba(220, 38, 38, 0.13)",
+              borderColor: th.tempBandBorder,
+              backgroundColor: th.tempFill,
               borderWidth: 0.8,
               pointRadius: 0,
               fill: "+1",
@@ -866,7 +912,7 @@ function renderCharts(rows, rangeKey) {
             {
               label: tr.dsTempMin,
               data: series.map((d) => d.temp_min),
-              borderColor: "rgba(220, 38, 38, 0.28)",
+              borderColor: th.tempBandBorder,
               backgroundColor: "transparent",
               borderWidth: 0.8,
               pointRadius: 0,
@@ -877,7 +923,7 @@ function renderCharts(rows, rangeKey) {
             {
               label: tr.dsTempMean,
               data: series.map((d) => d.temp_mean),
-              borderColor: "#dc2626",
+              borderColor: th.temp,
               backgroundColor: "transparent",
               borderWidth: 2,
               pointRadius: 0,
@@ -887,7 +933,7 @@ function renderCharts(rows, rangeKey) {
             {
               label: tr.dsHumidityMean,
               data: series.map((d) => d.humidity_mean),
-              borderColor: "rgba(37, 99, 235, 0.55)",
+              borderColor: th.humidity,
               backgroundColor: "transparent",
               borderWidth: 1.2,
               pointRadius: 0,
@@ -903,26 +949,21 @@ function renderCharts(rows, rangeKey) {
             referenceLines: {
               enabled: state.showThresholds,
               lines: [
-                { value: 5, scaleId: "y", color: "#15803d", label: tr.refGrowing },
-                { value: 0, scaleId: "y", color: "#0284c7", label: tr.refFrost },
+                { value: 5, scaleId: "y", color: th.refGrowing, label: tr.refGrowing },
+                { value: 0, scaleId: "y", color: th.refFrost, label: tr.refFrost },
               ],
             },
           },
           scales: {
             x: common.scales.x,
-            y: {
-              type: "linear",
-              position: "left",
-              title: { display: true, text: "°C" },
-            },
-            y1: {
+            y: makeYAxisOptions("°C", { type: "linear", position: "left" }),
+            y1: makeYAxisOptions("% RH", {
               type: "linear",
               position: "right",
               min: 0,
               max: 100,
               grid: { drawOnChartArea: false },
-              title: { display: true, text: "% RH" },
-            },
+            }),
           },
         },
         plugins: [referenceLinesPlugin],
@@ -939,8 +980,8 @@ function renderCharts(rows, rangeKey) {
             type: "bar",
             label: tr.dsRainDaily,
             data: series.map((d) => d.rain_day),
-            backgroundColor: "rgba(37, 99, 235, 0.6)",
-            borderColor: "#2563eb",
+            backgroundColor: th.rainBar,
+            borderColor: th.rainBarBorder,
             borderWidth: 0.5,
             yAxisID: "y",
           },
@@ -948,7 +989,7 @@ function renderCharts(rows, rangeKey) {
             type: "line",
             label: tr.dsRainCum,
             data: series.map((d) => d.cum_rain),
-            borderColor: "#0f766e",
+            borderColor: th.rainCum,
             backgroundColor: "transparent",
             borderWidth: 2,
             pointRadius: 0,
@@ -961,17 +1002,12 @@ function renderCharts(rows, rangeKey) {
         ...common,
         scales: {
           x: common.scales.x,
-          y: {
-            beginAtZero: true,
-            position: "left",
-            title: { display: true, text: tr.axisRainDaily },
-          },
-          y1: {
+          y: makeYAxisOptions(tr.axisRainDaily, { beginAtZero: true, position: "left" }),
+          y1: makeYAxisOptions(tr.axisRainTotal, {
             beginAtZero: true,
             position: "right",
             grid: { drawOnChartArea: false },
-            title: { display: true, text: tr.axisRainTotal },
-          },
+          }),
         },
       },
     });
@@ -985,8 +1021,8 @@ function renderCharts(rows, rangeKey) {
           {
             label: tr.dsWindDailyMean,
             data: series.map((d) => d.wind_mean),
-            borderColor: "#1d6f42",
-            backgroundColor: "rgba(29, 111, 66, 0.12)",
+            borderColor: th.wind,
+            backgroundColor: th.windFill,
             fill: true,
             borderWidth: 1.8,
             pointRadius: 0,
@@ -995,7 +1031,7 @@ function renderCharts(rows, rangeKey) {
           {
             label: tr.dsGustDailyMax,
             data: series.map((d) => d.gust_max),
-            borderColor: "#d97706",
+            borderColor: th.gust,
             backgroundColor: "transparent",
             borderWidth: 1.3,
             pointRadius: 0,
@@ -1009,15 +1045,12 @@ function renderCharts(rows, rangeKey) {
           ...common.plugins,
           referenceLines: {
             enabled: state.showThresholds,
-            lines: [{ value: 3, scaleId: "y", color: "#b45309", label: tr.refSpraying }],
+            lines: [{ value: 3, scaleId: "y", color: th.refSpraying, label: tr.refSpraying }],
           },
         },
         scales: {
           x: common.scales.x,
-          y: {
-            beginAtZero: true,
-            title: { display: true, text: "m/s" },
-          },
+          y: makeYAxisOptions("m/s", { beginAtZero: true }),
         },
       },
       plugins: [referenceLinesPlugin],
@@ -1032,8 +1065,8 @@ function renderCharts(rows, rangeKey) {
           {
             label: tr.dsPressureDaily,
             data: series.map((d) => d.pressure_mean),
-            borderColor: "#4f46e5",
-            backgroundColor: "rgba(79, 70, 229, 0.08)",
+            borderColor: th.pressure,
+            backgroundColor: th.pressureFill,
             fill: true,
             borderWidth: 1.8,
             pointRadius: 0,
@@ -1045,9 +1078,7 @@ function renderCharts(rows, rangeKey) {
         ...common,
         scales: {
           x: common.scales.x,
-          y: {
-            title: { display: true, text: "hPa" },
-          },
+          y: makeYAxisOptions("hPa"),
         },
       },
     });
@@ -1075,6 +1106,7 @@ function renderCharts(rows, rangeKey) {
   const labels = hourlySeries.map((r) => formatAxisLabel(r.timestamp_utc, spanDays));
   const common = makeCommonOptions({
     ticks: {
+      color: th.text,
       maxTicksLimit: is30d ? 10 : 9,
       maxRotation: 0,
       autoSkip: true,
@@ -1103,8 +1135,8 @@ function renderCharts(rows, rangeKey) {
           {
             label: tr.dsTemp,
             data: hourlySeries.map((r) => r.temp_c),
-            borderColor: "#dc2626",
-            backgroundColor: "rgba(220, 38, 38, 0.08)",
+            borderColor: th.temp,
+            backgroundColor: th.tempFill,
             borderWidth: is30d ? 1.5 : 2,
             pointRadius: 0,
             tension: 0.2,
@@ -1113,7 +1145,7 @@ function renderCharts(rows, rangeKey) {
           {
             label: tr.dsHumidity,
             data: hourlySeries.map((r) => r.humidity_pct),
-            borderColor: "rgba(37, 99, 235, 0.65)",
+            borderColor: th.humidity,
             backgroundColor: "transparent",
             borderWidth: 1.2,
             pointRadius: 0,
@@ -1129,26 +1161,21 @@ function renderCharts(rows, rangeKey) {
           referenceLines: {
             enabled: state.showThresholds,
             lines: [
-              { value: 5, scaleId: "y", color: "#15803d", label: tr.refGrowing },
-              { value: 0, scaleId: "y", color: "#0284c7", label: tr.refFrost },
+              { value: 5, scaleId: "y", color: th.refGrowing, label: tr.refGrowing },
+              { value: 0, scaleId: "y", color: th.refFrost, label: tr.refFrost },
             ],
           },
         },
         scales: {
           x: common.scales.x,
-          y: {
-            type: "linear",
-            position: "left",
-            title: { display: true, text: "°C" },
-          },
-          y1: {
+          y: makeYAxisOptions("°C", { type: "linear", position: "left" }),
+          y1: makeYAxisOptions("% RH", {
             type: "linear",
             position: "right",
             min: 0,
             max: 100,
             grid: { drawOnChartArea: false },
-            title: { display: true, text: "% RH" },
-          },
+          }),
         },
       },
       plugins: [referenceLinesPlugin],
@@ -1166,8 +1193,8 @@ function renderCharts(rows, rangeKey) {
           type: "bar",
           label: is30d ? tr.dsRain6h : tr.dsRainHourly,
           data: is30d ? rainBuckets.map((b) => b.rain) : hourlySeries.map((r) => r.rain_mm),
-          backgroundColor: "rgba(37, 99, 235, 0.6)",
-          borderColor: "#2563eb",
+          backgroundColor: th.rainBar,
+          borderColor: th.rainBarBorder,
           borderWidth: 0.8,
           yAxisID: "y",
         },
@@ -1175,7 +1202,7 @@ function renderCharts(rows, rangeKey) {
           type: "line",
           label: tr.dsRainCum,
           data: is30d ? rainBuckets.map((b) => b.cumRain) : hourlySeries.map((r) => r.cum_rain_mm),
-          borderColor: "#0f766e",
+          borderColor: th.rainCum,
           backgroundColor: "transparent",
           borderWidth: 2,
           pointRadius: 0,
@@ -1188,17 +1215,15 @@ function renderCharts(rows, rangeKey) {
       ...common,
       scales: {
         x: common.scales.x,
-        y: {
+        y: makeYAxisOptions(is30d ? tr.axisRain6h : tr.axisRainHourly, {
           beginAtZero: true,
           position: "left",
-          title: { display: true, text: is30d ? tr.axisRain6h : tr.axisRainHourly },
-        },
-        y1: {
+        }),
+        y1: makeYAxisOptions(tr.axisRainTotal, {
           beginAtZero: true,
           position: "right",
           grid: { drawOnChartArea: false },
-          title: { display: true, text: tr.axisRainTotal },
-        },
+        }),
       },
     },
   });
@@ -1212,8 +1237,8 @@ function renderCharts(rows, rangeKey) {
         {
           label: tr.dsWindMean,
           data: hourlySeries.map((r) => r.wind_ms),
-          borderColor: "#1d6f42",
-          backgroundColor: "rgba(29, 111, 66, 0.12)",
+          borderColor: th.wind,
+          backgroundColor: th.windFill,
           fill: true,
           borderWidth: is30d ? 1.4 : 1.8,
           pointRadius: 0,
@@ -1222,7 +1247,7 @@ function renderCharts(rows, rangeKey) {
         {
           label: tr.dsGustMax,
           data: hourlySeries.map((r) => r.gust_ms),
-          borderColor: "#d97706",
+          borderColor: th.gust,
           backgroundColor: "transparent",
           borderWidth: 1.2,
           borderDash: [4, 3],
@@ -1237,15 +1262,12 @@ function renderCharts(rows, rangeKey) {
         ...common.plugins,
         referenceLines: {
           enabled: state.showThresholds,
-          lines: [{ value: 3, scaleId: "y", color: "#b45309", label: tr.refSpraying }],
+          lines: [{ value: 3, scaleId: "y", color: th.refSpraying, label: tr.refSpraying }],
         },
       },
       scales: {
         x: common.scales.x,
-        y: {
-          beginAtZero: true,
-          title: { display: true, text: "m/s" },
-        },
+        y: makeYAxisOptions("m/s", { beginAtZero: true }),
       },
     },
     plugins: [referenceLinesPlugin],
@@ -1260,8 +1282,8 @@ function renderCharts(rows, rangeKey) {
         {
           label: tr.dsPressure,
           data: hourlySeries.map((r) => r.pressure_hpa),
-          borderColor: "#4f46e5",
-          backgroundColor: "rgba(79, 70, 229, 0.08)",
+          borderColor: th.pressure,
+          backgroundColor: th.pressureFill,
           fill: true,
           borderWidth: 1.8,
           pointRadius: 0,
@@ -1273,9 +1295,7 @@ function renderCharts(rows, rangeKey) {
       ...common,
       scales: {
         x: common.scales.x,
-        y: {
-          title: { display: true, text: "hPa" },
-        },
+        y: makeYAxisOptions("hPa"),
       },
     },
   });
@@ -1371,6 +1391,12 @@ async function init() {
   document.getElementById("toggle-thresholds").addEventListener("change", (evt) => {
     state.showThresholds = evt.target.checked;
     selectRange(state.activeRange);
+  });
+
+  darkModeMedia.addEventListener("change", () => {
+    if (state.latest) {
+      selectRange(state.activeRange);
+    }
   });
 
   document.getElementById("copy-snippet-btn").addEventListener("click", async () => {
