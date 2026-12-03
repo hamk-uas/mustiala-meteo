@@ -722,17 +722,72 @@ def _nice_ceil(value: float, step: float) -> float:
     return math.ceil(value / step) * step
 
 
+SVG_I18N: dict[str, dict[str, Any]] = {
+    "en": {
+        "filename": "gdd_current.svg",
+        "title": "Mustiala — Cumulative GDD {year} (Base +{base} °C)",
+        "subtitle": "Total: {total} °Cd · {days} growing days · Σ max(0, Tmean − {base} °C) · Updated {updated} EET/EEST",
+        "leg_cum": "Cumulative GDD (°Cd)",
+        "leg_day": "Daily GDD (°Cd/day)",
+        "ax_cum": "Cumulative °Cd",
+        "ax_day": "Daily °Cd",
+        "months": ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"],
+        "month_tip": "{month} {year}: +{gdd:.1f} °Cd (Cumulative: {cum:.1f} °Cd)",
+        "footer": "hamk-uas.github.io/mustiala-meteo · Hover or click to inspect",
+        "pinned": " (pinned)",
+        "tip_cum": "Cumulative: ",
+        "tip_day": "Daily GDD: +",
+        "tip_tmp": "Mean temp: ",
+    },
+    "fi": {
+        "filename": "gdd_current_fi.svg",
+        "title": "Mustiala — Tehoisa lämpösumma {year} (+{base} °C)",
+        "subtitle": "Kertymä: {total} °Cd · {days} kasvupäivää · Σ max(0, Tka − {base} °C) · Päivitetty {updated} EET/EEST",
+        "leg_cum": "Kertynyt lämpösumma (°Cd)",
+        "leg_day": "Päivän lämpösumma (°Cd/pv)",
+        "ax_cum": "Kertymä °Cd",
+        "ax_day": "Päivä °Cd",
+        "months": ["Tammi", "Helmi", "Maalis", "Huhti", "Touko", "Kesä", "Heinä", "Elo", "Syys", "Loka", "Marras", "Joulu"],
+        "month_tip": "{month} {year}: +{gdd:.1f} °Cd (Kertymä: {cum:.1f} °Cd)",
+        "footer": "hamk-uas.github.io/mustiala-meteo · Vie kursori päälle tai klikkaa",
+        "pinned": " (kiinnitetty)",
+        "tip_cum": "Kertymä: ",
+        "tip_day": "Päivän GDD: +",
+        "tip_tmp": "Keskilämpötila: ",
+    },
+    "sv": {
+        "filename": "gdd_current_sv.svg",
+        "title": "Mustiala — Temperatursumma {year} (+{base} °C)",
+        "subtitle": "Totalt: {total} °Cd · {days} växtdagar · Σ max(0, Tmedel − {base} °C) · Uppdaterad {updated} EET/EEST",
+        "leg_cum": "Ackumulerad GDD (°Cd)",
+        "leg_day": "Daglig GDD (°Cd/dag)",
+        "ax_cum": "Ackumulerad °Cd",
+        "ax_day": "Daglig °Cd",
+        "months": ["Jan", "Feb", "Mar", "Apr", "Maj", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dec"],
+        "month_tip": "{month} {year}: +{gdd:.1f} °Cd (Ackumulerad: {cum:.1f} °Cd)",
+        "footer": "hamk-uas.github.io/mustiala-meteo · Hovra eller klicka för värden",
+        "pinned": " (fäst)",
+        "tip_cum": "Ackumulerad: ",
+        "tip_day": "Daglig GDD: +",
+        "tip_tmp": "Medeltemp: ",
+    },
+}
+
+
 def generate_gdd_svg(
     series: dict[str, Any],
     *,
     updated_utc: datetime,
+    lang: str = "en",
 ) -> str:
     """Render a compact, self-contained, interactive SVG of the yearly Cumulative GDD chart.
 
+    - Supports lang="en", "fi", or "sv".
     - Works statically inside <img> / Markdown (clean axes, bars, curve, callout badge).
     - Works interactively when opened directly or embedded via <object>/<iframe>:
       CSS hover + native <title> tooltips + lightweight inline JS crosshair & floating tooltip.
     """
+    tr = SVG_I18N.get(lang, SVG_I18N["en"])
     year = int(series["year"])
     base_c = float(series["base_c"])
     days_in_year = int(series["days_in_year"])
@@ -760,8 +815,12 @@ def generate_gdd_svg(
     def y_for_day(val: float) -> float:
         return pt + ph - (val / max_day) * ph
 
+    def fmt_num_int(val: float) -> str:
+        s = f"{round(val):,}"
+        return s.replace(",", " ") if lang in ("fi", "sv") else s
+
     # Month ticks (Jan..Dec)
-    month_names = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    month_names = tr["months"]
     jan1 = date(year, 1, 1)
     month_svg_parts: list[str] = []
     for m_idx in range(12):
@@ -779,15 +838,15 @@ def generate_gdd_svg(
     for i in range(n_ticks + 1):
         frac = i / n_ticks
         y_pos = pt + ph - frac * ph
-        cum_val = int(round(frac * max_cum))
+        cum_val = fmt_num_int(frac * max_cum)
         day_val = int(round(frac * max_day))
         y_grid_parts.append(
             f'<line x1="{pl}" y1="{y_pos:.1f}" x2="{pl + pw}" y2="{y_pos:.1f}" class="grid-h"/>'
-            f'<text x="{pl - 8}" y="{y_pos + 3.5:.1f}" text-anchor="end" class="ax-lbl">{cum_val:,}</text>'
+            f'<text x="{pl - 8}" y="{y_pos + 3.5:.1f}" text-anchor="end" class="ax-lbl">{cum_val}</text>'
             f'<text x="{pl + pw + 8}" y="{y_pos + 3.5:.1f}" text-anchor="start" class="ax-lbl">{day_val}</text>'
         )
 
-    # Daily GDD bars as a single compact <path> (keeps SVG ~16 KB instead of ~53 KB)
+    # Daily GDD bars as a single compact <path> (keeps SVG ~29 KB instead of ~53 KB)
     bar_w = max(1.4, (pw / days_in_year) * 0.78)
     base_y = pt + ph
     bar_cmds: list[str] = []
@@ -814,7 +873,7 @@ def generate_gdd_svg(
         x0 = x_for_day(m_start)
         x1 = x_for_day(min(m_end - 1, days_in_year - 1))
         tip = html.escape(
-            f"{month_names[m_idx]} {year}: +{m_gdd:.1f} °Cd (Cumulative: {m_cum:.1f} °Cd)"
+            tr["month_tip"].format(month=month_names[m_idx], year=year, gdd=m_gdd, cum=m_cum)
         )
         monthly_tips.append(
             f'<rect class="m-hit" x="{x0:.1f}" y="{pt}" width="{max(1.0, x1 - x0):.1f}" height="{ph}">'
@@ -851,6 +910,8 @@ def generate_gdd_svg(
     line_d = " ".join(line_segments)
     area_d = " ".join(area_segments)
 
+    total_str = fmt_num_int(total_gdd)
+
     # End-of-curve marker & static value label
     end_marker_svg = ""
     if daily:
@@ -862,7 +923,7 @@ def generate_gdd_svg(
         end_marker_svg = (
             f'<circle cx="{ex:.1f}" cy="{ey:.1f}" r="4" fill="#15803d" stroke="#ffffff" stroke-width="1.6"/>'
             f'<text x="{label_x:.1f}" y="{max(pt + 14, ey - 8):.1f}" text-anchor="{anchor}" class="end-lbl">'
-            f"{round(total_gdd):,} °Cd</text>"
+            f"{total_str} °Cd</text>"
         )
 
     # Compact data payload for interactive crosshair: [day_idx, temp_mean, gdd_day, cum_gdd]
@@ -870,17 +931,30 @@ def generate_gdd_svg(
         [r["day_idx"], r["temp_mean"], r["gdd_day"], r["cum_gdd"]] for r in daily
     ]
     data_json = json.dumps(compact_data, separators=(",", ":"))
+    months_json = json.dumps(month_names, ensure_ascii=False, separators=(",", ":"))
+    js_labels = json.dumps(
+        {
+            "p": tr["pinned"],
+            "c": tr["tip_cum"],
+            "d": tr["tip_day"],
+            "t": tr["tip_tmp"],
+        },
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
 
     updated_local = updated_utc.astimezone(ZoneInfo(STATION_LOCATION["timezone"])).strftime(
         "%Y-%m-%d %H:%M"
     )
-    title_text = f"Mustiala — Cumulative GDD {year} (Base +{base_c:g} °C)"
-    subtitle_text = (
-        f"Total: {round(total_gdd):,} °Cd · {growing_days} growing days · "
-        f"Σ max(0, Tmean − {base_c:g} °C) · Updated {updated_local} EET/EEST"
+    title_text = tr["title"].format(year=year, base=f"{base_c:g}")
+    subtitle_text = tr["subtitle"].format(
+        total=total_str,
+        days=growing_days,
+        base=f"{base_c:g}",
+        updated=updated_local,
     )
 
-    return f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" width="{w}" height="{h}" role="img" aria-labelledby="gdd-title gdd-desc">
+    return f'''<svg xmlns="http://www.w3.org/2000/svg" xml:lang="{lang}" viewBox="0 0 {w} {h}" width="{w}" height="{h}" role="img" aria-labelledby="gdd-title gdd-desc">
 <title id="gdd-title">{html.escape(title_text)}</title>
 <desc id="gdd-desc">{html.escape(subtitle_text)}</desc>
 <style>
@@ -912,13 +986,13 @@ def generate_gdd_svg(
 <text x="20" y="28" class="title">{html.escape(title_text)}</text>
 <text x="20" y="46" class="sub">{html.escape(subtitle_text)}</text>
 <rect x="{w - 134}" y="14" width="114" height="30" rx="15" class="badge-bg"/>
-<text x="{w - 77}" y="34" text-anchor="middle" class="badge-txt">{round(total_gdd):,} °Cd</text>
+<text x="{w - 77}" y="34" text-anchor="middle" class="badge-txt">{total_str} °Cd</text>
 
 <g class="legend" transform="translate({pl}, 60)">
   <line x1="0" y1="0" x2="14" y2="0" stroke="#15803d" stroke-width="2.4"/>
-  <text x="19" y="3.5" class="leg">Cumulative GDD (°Cd)</text>
-  <rect x="148" y="-5" width="11" height="10" rx="2" fill="rgba(234, 88, 12, 0.55)"/>
-  <text x="164" y="3.5" class="leg">Daily GDD (°Cd/day)</text>
+  <text x="19" y="3.5" class="leg">{html.escape(tr["leg_cum"])}</text>
+  <rect x="178" y="-5" width="11" height="10" rx="2" fill="rgba(234, 88, 12, 0.55)"/>
+  <text x="194" y="3.5" class="leg">{html.escape(tr["leg_day"])}</text>
 </g>
 
 <g id="grid">
@@ -927,8 +1001,8 @@ def generate_gdd_svg(
   <line x1="{pl}" y1="{pt + ph}" x2="{pl + pw}" y2="{pt + ph}" class="axis"/>
 </g>
 
-<text x="16" y="{pt + ph / 2:.1f}" text-anchor="middle" transform="rotate(-90 16 {pt + ph / 2:.1f})" class="ax-title">Cumulative °Cd</text>
-<text x="{w - 14}" y="{pt + ph / 2:.1f}" text-anchor="middle" transform="rotate(90 {w - 14} {pt + ph / 2:.1f})" class="ax-title">Daily °Cd</text>
+<text x="16" y="{pt + ph / 2:.1f}" text-anchor="middle" transform="rotate(-90 16 {pt + ph / 2:.1f})" class="ax-title">{html.escape(tr["ax_cum"])}</text>
+<text x="{w - 14}" y="{pt + ph / 2:.1f}" text-anchor="middle" transform="rotate(90 {w - 14} {pt + ph / 2:.1f})" class="ax-title">{html.escape(tr["ax_day"])}</text>
 
 {f'<path class="bars" d="{bars_d}"/>' if bars_d else ''}
 {f'<path class="area" d="{area_d}"/>' if area_d else ''}
@@ -941,7 +1015,7 @@ def generate_gdd_svg(
   <line id="xhair" x1="{pl}" y1="{pt}" x2="{pl}" y2="{pt + ph}" class="xhair"/>
   <circle id="xdot" cx="{pl}" cy="{pt + ph}" r="4.5" fill="#15803d" stroke="#ffffff" stroke-width="1.8"/>
   <g id="tip" transform="translate({pl + 10}, {pt + 8})">
-    <rect width="168" height="68" rx="6" ry="6" class="tip-box"/>
+    <rect width="176" height="68" rx="6" ry="6" class="tip-box"/>
     <text id="tip-date" x="10" y="17" class="tip-h"></text>
     <text id="tip-cum" x="10" y="34" class="tip-r"></text>
     <text id="tip-day" x="10" y="48" class="tip-r"></text>
@@ -949,14 +1023,14 @@ def generate_gdd_svg(
   </g>
 </g>
 
-<text x="{w - 20}" y="{h - 8}" text-anchor="end" class="ax-lbl">hamk-uas.github.io/mustiala-meteo · Hover or click to inspect</text>
+<text x="{w - 20}" y="{h - 8}" text-anchor="end" class="ax-lbl">{html.escape(tr["footer"])}</text>
 
 <script><![CDATA[
 (function(){{
   var D={data_json};
   if(!D.length)return;
   var Y={year},N={days_in_year},PL={pl},PT={pt},PW={pw},PH={ph},MC={max_cum};
-  var M=["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+  var M={months_json},L={js_labels};
   var svg=document.documentElement,hit=document.getElementById("hit-area");
   var hl=document.getElementById("hover-layer"),xh=document.getElementById("xhair");
   var xd=document.getElementById("xdot"),tip=document.getElementById("tip");
@@ -980,11 +1054,11 @@ def generate_gdd_svg(
     var x=PL+(r[0]/(N-1))*PW,y=PT+PH-(r[3]/MC)*PH;
     xh.setAttribute("x1",x.toFixed(1));xh.setAttribute("x2",x.toFixed(1));
     xd.setAttribute("cx",x.toFixed(1));xd.setAttribute("cy",y.toFixed(1));
-    td.textContent=fmtDate(r[0])+(pinned?" (pinned)":"");
-    tc.textContent="Cumulative: "+r[3].toFixed(1)+" °Cd";
-    ty.textContent="Daily GDD: +"+r[2].toFixed(1)+" °Cd";
-    tt.textContent="Mean temp: "+r[1].toFixed(1)+" °C";
-    var tx=x+12;if(tx+170>PL+PW)tx=x-180;
+    td.textContent=fmtDate(r[0])+(pinned?L.p:"");
+    tc.textContent=L.c+r[3].toFixed(1)+" °Cd";
+    ty.textContent=L.d+r[2].toFixed(1)+" °Cd";
+    tt.textContent=L.t+r[1].toFixed(1)+" °C";
+    var tx=x+12;if(tx+178>PL+PW)tx=x-188;
     var tyPos=Math.max(PT+4,Math.min(PT+PH-72,y-34));
     tip.setAttribute("transform","translate("+tx.toFixed(1)+","+tyPos.toFixed(1)+")");
     hl.setAttribute("display","inline");
@@ -1000,7 +1074,7 @@ def generate_gdd_svg(
 '''
 
 
-def write_gdd_svg(data_dir: Path, updated_utc: datetime) -> Path:
+def write_gdd_svg(data_dir: Path, updated_utc: datetime) -> dict[str, Path]:
     local_year = updated_utc.astimezone(ZoneInfo(STATION_LOCATION["timezone"])).year
     parquet_path = data_dir / f"hourly_{local_year}.parquet"
     if not parquet_path.exists():
@@ -1019,10 +1093,13 @@ def write_gdd_svg(data_dir: Path, updated_utc: datetime) -> Path:
         base_c=5.0,
         tz_name=STATION_LOCATION["timezone"],
     )
-    svg_text = generate_gdd_svg(series, updated_utc=updated_utc)
-    target = data_dir / "gdd_current.svg"
-    target.write_text(svg_text, encoding="utf-8")
-    return target
+    written: dict[str, Path] = {}
+    for lang, meta in SVG_I18N.items():
+        svg_text = generate_gdd_svg(series, updated_utc=updated_utc, lang=lang)
+        target = data_dir / meta["filename"]
+        target.write_text(svg_text, encoding="utf-8")
+        written[lang] = target
+    return written
 
 
 def compute_current_year_gdd(data_dir: Path, updated_utc: datetime) -> dict[str, Any]:
@@ -1086,6 +1163,11 @@ def write_manifest_json(data_dir: Path, updated_utc: datetime) -> Path:
             }
         )
 
+    gdd_svg_by_lang = {
+        lang: meta["filename"]
+        for lang, meta in SVG_I18N.items()
+        if (data_dir / meta["filename"]).exists()
+    }
     payload = {
         "station_name": STATION_NAME,
         "location": STATION_LOCATION,
@@ -1093,7 +1175,8 @@ def write_manifest_json(data_dir: Path, updated_utc: datetime) -> Path:
         "timestamp_convention": TIMESTAMP_CONVENTION,
         "units": UNITS_METADATA,
         "last_updated_utc": to_iso_utc(updated_utc),
-        "gdd_svg": "gdd_current.svg" if (data_dir / "gdd_current.svg").exists() else None,
+        "gdd_svg": gdd_svg_by_lang.get("en"),
+        "gdd_svg_by_lang": gdd_svg_by_lang,
         "files": files_meta,
     }
     target = data_dir / "manifest.json"

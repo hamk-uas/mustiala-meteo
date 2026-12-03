@@ -314,11 +314,18 @@ def test_run_sync_never_requests_indoor_fields(tmp_path: Path):
     assert latest["derived"]["gdd_ytd"]["year"] == 2026
     assert math.isclose(latest["derived"]["gdd_ytd"]["cumulative_gdd"], 11.2, abs_tol=0.1)
     assert (tmp_path / "gdd_current.svg").exists()
+    assert (tmp_path / "gdd_current_fi.svg").exists()
+    assert (tmp_path / "gdd_current_sv.svg").exists()
     assert manifest["gdd_svg"] == "gdd_current.svg"
+    assert manifest["gdd_svg_by_lang"] == {
+        "en": "gdd_current.svg",
+        "fi": "gdd_current_fi.svg",
+        "sv": "gdd_current_sv.svg",
+    }
 
 
 def test_generate_gdd_svg_valid_and_compact(tmp_path: Path):
-    # Simulate a full 365-day year to verify XML validity, interactivity, and compact size
+    # Simulate a full 365-day year to verify XML validity, translations, interactivity, and compact size
     rows = []
     start = datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc)
     for d in range(365):
@@ -328,17 +335,23 @@ def test_generate_gdd_svg_valid_and_compact(tmp_path: Path):
     df = sn.normalize_hourly_dataframe(pd.DataFrame(rows))
     sn.merge_into_yearly_parquets(df, tmp_path, replace_all=True)
 
-    svg_path = sn.write_gdd_svg(tmp_path, datetime(2026, 12, 3, 10, 0, tzinfo=timezone.utc))
-    svg_text = svg_path.read_text(encoding="utf-8")
+    written = sn.write_gdd_svg(tmp_path, datetime(2026, 12, 3, 10, 0, tzinfo=timezone.utc))
+    assert set(written.keys()) == {"en", "fi", "sv"}
 
-    # Must be valid XML SVG
-    root = ET.fromstring(svg_text)
-    assert root.tag.endswith("svg")
-    assert "Cumulative GDD 2026" in svg_text
-    assert "hit-area" in svg_text
-    assert "pointermove" in svg_text
-    # Compact size check (< 35 KB uncompressed for a full 365-day year)
-    assert len(svg_text.encode("utf-8")) < 35_000
+    expected_titles = {
+        "en": "Cumulative GDD 2026",
+        "fi": "Tehoisa lämpösumma 2026",
+        "sv": "Temperatursumma 2026",
+    }
+    for lang, svg_path in written.items():
+        svg_text = svg_path.read_text(encoding="utf-8")
+        root = ET.fromstring(svg_text)
+        assert root.tag.endswith("svg")
+        assert expected_titles[lang] in svg_text
+        assert "hit-area" in svg_text
+        assert "pointermove" in svg_text
+        # Compact size check (< 35 KB uncompressed for a full 365-day year)
+        assert len(svg_text.encode("utf-8")) < 35_000
 
 
 def test_compute_yearly_gdd_base5():

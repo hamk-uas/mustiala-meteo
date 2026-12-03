@@ -659,7 +659,16 @@ function renderDownloadsAndSnippet(manifest) {
     list.appendChild(li);
   }
 
-  const gddSvgPath = manifest?.gdd_svg || "gdd_current.svg";
+  const defaultSvgByLang = {
+    en: "gdd_current.svg",
+    fi: "gdd_current_fi.svg",
+    sv: "gdd_current_sv.svg",
+  };
+  const gddSvgPath =
+    manifest?.gdd_svg_by_lang?.[state.lang] ||
+    defaultSvgByLang[state.lang] ||
+    manifest?.gdd_svg ||
+    "gdd_current.svg";
   const svgLi = document.createElement("li");
   svgLi.innerHTML = `
     <a href="./data/${gddSvgPath}" target="_blank" rel="noopener">${gddSvgPath}</a>
