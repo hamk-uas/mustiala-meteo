@@ -13,12 +13,13 @@ Modes:
 from __future__ import annotations
 
 import argparse
+import html
 import json
 import math
 import os
 import sys
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -613,26 +614,25 @@ def load_recent_hours(data_dir: Path, hours: int = 72) -> list[dict[str, Any]]:
     return records
 
 
-def compute_yearly_gdd(
+def compute_yearly_gdd_series(
     df: pd.DataFrame,
     *,
     year: int,
     base_c: float = 5.0,
     tz_name: str = "Europe/Helsinki",
 ) -> dict[str, Any]:
-    """Compute cumulative Growing Degree Days (Finnish tehoisa lämpösumma, base +5 °C).
-
-    Groups hourly outdoor temperatures by local calendar date in `tz_name`, computes
-    daily mean temperature T_mean, and sums max(0, T_mean - base_c).
-    """
+    """Compute daily and cumulative GDD (base +5 °C) for a calendar year in `tz_name`."""
+    days_in_year = (date(year + 1, 1, 1) - date(year, 1, 1)).days
     if df.empty or "temp_c" not in df.columns:
         return {
             "year": year,
             "base_c": base_c,
+            "days_in_year": days_in_year,
             "cumulative_gdd": 0.0,
             "growing_days": 0,
             "days_with_data": 0,
             "last_date": None,
+            "daily": [],
         }
 
     valid = df.dropna(subset=["timestamp_utc", "temp_c"]).copy()
@@ -640,10 +640,12 @@ def compute_yearly_gdd(
         return {
             "year": year,
             "base_c": base_c,
+            "days_in_year": days_in_year,
             "cumulative_gdd": 0.0,
             "growing_days": 0,
             "days_with_data": 0,
             "last_date": None,
+            "daily": [],
         }
 
     local_ts = valid["timestamp_utc"].dt.tz_convert(ZoneInfo(tz_name))
@@ -652,24 +654,375 @@ def compute_yearly_gdd(
         return {
             "year": year,
             "base_c": base_c,
+            "days_in_year": days_in_year,
             "cumulative_gdd": 0.0,
             "growing_days": 0,
             "days_with_data": 0,
             "last_date": None,
+            "daily": [],
         }
 
     valid["local_date"] = local_ts.loc[valid.index].dt.date
-    daily_mean = valid.groupby("local_date")["temp_c"].mean()
-    daily_gdd = (daily_mean - base_c).clip(lower=0.0)
+    daily_mean = valid.groupby("local_date")["temp_c"].mean().sort_index()
+
+    jan1 = date(year, 1, 1)
+    cum = 0.0
+    growing_days = 0
+    daily_rows: list[dict[str, Any]] = []
+    for d, t_mean in daily_mean.items():
+        t_val = float(t_mean)
+        gdd_d = max(0.0, t_val - base_c)
+        if gdd_d > 0.0:
+            growing_days += 1
+        cum += gdd_d
+        daily_rows.append(
+            {
+                "day_idx": (d - jan1).days,
+                "date": d.isoformat(),
+                "temp_mean": round(t_val, 1),
+                "gdd_day": round(gdd_d, 1),
+                "cum_gdd": round(cum, 1),
+            }
+        )
 
     return {
         "year": year,
         "base_c": base_c,
-        "cumulative_gdd": round(float(daily_gdd.sum()), 1),
-        "growing_days": int((daily_gdd > 0.0).sum()),
-        "days_with_data": int(len(daily_mean)),
-        "last_date": max(daily_mean.index).isoformat(),
+        "days_in_year": days_in_year,
+        "cumulative_gdd": round(cum, 1),
+        "growing_days": growing_days,
+        "days_with_data": len(daily_rows),
+        "last_date": daily_rows[-1]["date"] if daily_rows else None,
+        "daily": daily_rows,
     }
+
+
+def compute_yearly_gdd(
+    df: pd.DataFrame,
+    *,
+    year: int,
+    base_c: float = 5.0,
+    tz_name: str = "Europe/Helsinki",
+) -> dict[str, Any]:
+    """Compute cumulative Growing Degree Days summary (Finnish tehoisa lämpösumma, base +5 °C)."""
+    series = compute_yearly_gdd_series(df, year=year, base_c=base_c, tz_name=tz_name)
+    return {
+        "year": series["year"],
+        "base_c": series["base_c"],
+        "cumulative_gdd": series["cumulative_gdd"],
+        "growing_days": series["growing_days"],
+        "days_with_data": series["days_with_data"],
+        "last_date": series["last_date"],
+    }
+
+
+def _nice_ceil(value: float, step: float) -> float:
+    if value <= 0:
+        return step
+    return math.ceil(value / step) * step
+
+
+def generate_gdd_svg(
+    series: dict[str, Any],
+    *,
+    updated_utc: datetime,
+) -> str:
+    """Render a compact, self-contained, interactive SVG of the yearly Cumulative GDD chart.
+
+    - Works statically inside <img> / Markdown (clean axes, bars, curve, callout badge).
+    - Works interactively when opened directly or embedded via <object>/<iframe>:
+      CSS hover + native <title> tooltips + lightweight inline JS crosshair & floating tooltip.
+    """
+    year = int(series["year"])
+    base_c = float(series["base_c"])
+    days_in_year = int(series["days_in_year"])
+    daily = series["daily"]
+    total_gdd = float(series["cumulative_gdd"])
+    growing_days = int(series["growing_days"])
+
+    w, h = 880, 340
+    pl, pr, pt, pb = 64, 58, 72, 46
+    pw = w - pl - pr
+    ph = h - pt - pb
+
+    max_cum = _nice_ceil(max([total_gdd, 200.0]), 200.0 if total_gdd <= 1800 else 500.0)
+    max_day_raw = max((r["gdd_day"] for r in daily), default=10.0)
+    max_day = _nice_ceil(max([max_day_raw, 10.0]), 5.0)
+
+    def x_for_day(day_idx: int) -> float:
+        if days_in_year <= 1:
+            return float(pl)
+        return pl + (day_idx / (days_in_year - 1)) * pw
+
+    def y_for_cum(val: float) -> float:
+        return pt + ph - (val / max_cum) * ph
+
+    def y_for_day(val: float) -> float:
+        return pt + ph - (val / max_day) * ph
+
+    # Month ticks (Jan..Dec)
+    month_names = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    jan1 = date(year, 1, 1)
+    month_svg_parts: list[str] = []
+    for m_idx in range(12):
+        d_m = date(year, m_idx + 1, 1)
+        x_m = x_for_day((d_m - jan1).days)
+        month_svg_parts.append(
+            f'<line x1="{x_m:.1f}" y1="{pt}" x2="{x_m:.1f}" y2="{pt + ph}" class="grid-v"/>'
+            f'<line x1="{x_m:.1f}" y1="{pt + ph}" x2="{x_m:.1f}" y2="{pt + ph + 5}" class="tick"/>'
+            f'<text x="{x_m + 3:.1f}" y="{pt + ph + 18}" class="ax-lbl">{month_names[m_idx]}</text>'
+        )
+
+    # Horizontal gridlines + left/right Y ticks (5 intervals)
+    y_grid_parts: list[str] = []
+    n_ticks = 5
+    for i in range(n_ticks + 1):
+        frac = i / n_ticks
+        y_pos = pt + ph - frac * ph
+        cum_val = int(round(frac * max_cum))
+        day_val = int(round(frac * max_day))
+        y_grid_parts.append(
+            f'<line x1="{pl}" y1="{y_pos:.1f}" x2="{pl + pw}" y2="{y_pos:.1f}" class="grid-h"/>'
+            f'<text x="{pl - 8}" y="{y_pos + 3.5:.1f}" text-anchor="end" class="ax-lbl">{cum_val:,}</text>'
+            f'<text x="{pl + pw + 8}" y="{y_pos + 3.5:.1f}" text-anchor="start" class="ax-lbl">{day_val}</text>'
+        )
+
+    # Daily GDD bars as a single compact <path> (keeps SVG ~16 KB instead of ~53 KB)
+    bar_w = max(1.4, (pw / days_in_year) * 0.78)
+    base_y = pt + ph
+    bar_cmds: list[str] = []
+    for r in daily:
+        if r["gdd_day"] <= 0:
+            continue
+        bx = x_for_day(r["day_idx"])
+        by = y_for_day(r["gdd_day"])
+        bar_cmds.append(f"M{bx:.1f},{base_y}V{by:.1f}")
+    bars_d = "".join(bar_cmds)
+
+    # Monthly no-JS native <title> fallback bands (only 12 lightweight <rect>s)
+    monthly_tips: list[str] = []
+    for m_idx in range(12):
+        m_start = (date(year, m_idx + 1, 1) - jan1).days
+        m_end = (
+            (date(year, m_idx + 2, 1) - jan1).days if m_idx < 11 else days_in_year
+        )
+        m_rows = [r for r in daily if m_start <= r["day_idx"] < m_end]
+        if not m_rows:
+            continue
+        m_gdd = sum(r["gdd_day"] for r in m_rows)
+        m_cum = m_rows[-1]["cum_gdd"]
+        x0 = x_for_day(m_start)
+        x1 = x_for_day(min(m_end - 1, days_in_year - 1))
+        tip = html.escape(
+            f"{month_names[m_idx]} {year}: +{m_gdd:.1f} °Cd (Cumulative: {m_cum:.1f} °Cd)"
+        )
+        monthly_tips.append(
+            f'<rect class="m-hit" x="{x0:.1f}" y="{pt}" width="{max(1.0, x1 - x0):.1f}" height="{ph}">'
+            f"<title>{tip}</title></rect>"
+        )
+
+    # Cumulative GDD curve + area path (break on gaps > 2 days)
+    line_segments: list[str] = []
+    area_segments: list[str] = []
+    cur_pts: list[tuple[float, float]] = []
+    prev_idx: int | None = None
+
+    def flush_segment() -> None:
+        if not cur_pts:
+            return
+        coords = " ".join(
+            f"{'M' if i == 0 else 'L'}{px:.1f},{py:.1f}" for i, (px, py) in enumerate(cur_pts)
+        )
+        line_segments.append(coords)
+        area_segments.append(
+            f"M{cur_pts[0][0]:.1f},{base_y} "
+            + " ".join(f"L{px:.1f},{py:.1f}" for px, py in cur_pts)
+            + f" L{cur_pts[-1][0]:.1f},{base_y} Z"
+        )
+        cur_pts.clear()
+
+    for r in daily:
+        if prev_idx is not None and r["day_idx"] - prev_idx > 2:
+            flush_segment()
+        cur_pts.append((x_for_day(r["day_idx"]), y_for_cum(r["cum_gdd"])))
+        prev_idx = r["day_idx"]
+    flush_segment()
+
+    line_d = " ".join(line_segments)
+    area_d = " ".join(area_segments)
+
+    # End-of-curve marker & static value label
+    end_marker_svg = ""
+    if daily:
+        last = daily[-1]
+        ex = x_for_day(last["day_idx"])
+        ey = y_for_cum(last["cum_gdd"])
+        label_x = ex - 8 if ex > pl + pw - 95 else ex + 8
+        anchor = "end" if ex > pl + pw - 95 else "start"
+        end_marker_svg = (
+            f'<circle cx="{ex:.1f}" cy="{ey:.1f}" r="4" fill="#15803d" stroke="#ffffff" stroke-width="1.6"/>'
+            f'<text x="{label_x:.1f}" y="{max(pt + 14, ey - 8):.1f}" text-anchor="{anchor}" class="end-lbl">'
+            f"{round(total_gdd):,} °Cd</text>"
+        )
+
+    # Compact data payload for interactive crosshair: [day_idx, temp_mean, gdd_day, cum_gdd]
+    compact_data = [
+        [r["day_idx"], r["temp_mean"], r["gdd_day"], r["cum_gdd"]] for r in daily
+    ]
+    data_json = json.dumps(compact_data, separators=(",", ":"))
+
+    updated_local = updated_utc.astimezone(ZoneInfo(STATION_LOCATION["timezone"])).strftime(
+        "%Y-%m-%d %H:%M"
+    )
+    title_text = f"Mustiala — Cumulative GDD {year} (Base +{base_c:g} °C)"
+    subtitle_text = (
+        f"Total: {round(total_gdd):,} °Cd · {growing_days} growing days · "
+        f"Σ max(0, Tmean − {base_c:g} °C) · Updated {updated_local} EET/EEST"
+    )
+
+    return f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" width="{w}" height="{h}" role="img" aria-labelledby="gdd-title gdd-desc">
+<title id="gdd-title">{html.escape(title_text)}</title>
+<desc id="gdd-desc">{html.escape(subtitle_text)}</desc>
+<style>
+  svg {{ font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: #ffffff; }}
+  .card {{ fill: #ffffff; stroke: #dde3ea; stroke-width: 1; }}
+  .title {{ font-size: 16px; font-weight: 700; fill: #18222f; }}
+  .sub {{ font-size: 11.5px; fill: #556575; }}
+  .badge-bg {{ fill: #e6f4ec; stroke: #b7dfc7; stroke-width: 1; }}
+  .badge-txt {{ font-size: 14px; font-weight: 700; fill: #15803d; }}
+  .ax-lbl {{ font-size: 10.5px; fill: #64748b; }}
+  .ax-title {{ font-size: 10.5px; font-weight: 600; fill: #475569; }}
+  .grid-h {{ stroke: #e2e8f0; stroke-width: 0.8; }}
+  .grid-v {{ stroke: #e2e8f0; stroke-width: 0.7; stroke-dasharray: 2,2; }}
+  .tick {{ stroke: #94a3b8; stroke-width: 1; }}
+  .axis {{ stroke: #cbd5e1; stroke-width: 1; }}
+  .bars {{ fill: none; stroke: rgba(234, 88, 12, 0.5); stroke-width: {bar_w:.2f}; }}
+  .area {{ fill: rgba(21, 128, 61, 0.13); }}
+  .curve {{ fill: none; stroke: #15803d; stroke-width: 2.2; stroke-linejoin: round; stroke-linecap: round; }}
+  .end-lbl {{ font-size: 11.5px; font-weight: 700; fill: #15803d; }}
+  .leg {{ font-size: 10.5px; fill: #475569; }}
+  .m-hit {{ fill: transparent; pointer-events: all; cursor: crosshair; }}
+  .m-hit:hover {{ fill: rgba(21, 128, 61, 0.03); }}
+  .xhair {{ stroke: #334155; stroke-width: 1; stroke-dasharray: 3,3; pointer-events: none; }}
+  .tip-box {{ fill: rgba(15, 23, 42, 0.94); rx: 6; ry: 6; }}
+  .tip-h {{ font-size: 11px; font-weight: 700; fill: #f8fafc; }}
+  .tip-r {{ font-size: 10.5px; fill: #cbd5e1; }}
+</style>
+<rect x="0.5" y="0.5" width="{w - 1}" height="{h - 1}" rx="12" class="card"/>
+<text x="20" y="28" class="title">{html.escape(title_text)}</text>
+<text x="20" y="46" class="sub">{html.escape(subtitle_text)}</text>
+<rect x="{w - 134}" y="14" width="114" height="30" rx="15" class="badge-bg"/>
+<text x="{w - 77}" y="34" text-anchor="middle" class="badge-txt">{round(total_gdd):,} °Cd</text>
+
+<g class="legend" transform="translate({pl}, 60)">
+  <line x1="0" y1="0" x2="14" y2="0" stroke="#15803d" stroke-width="2.4"/>
+  <text x="19" y="3.5" class="leg">Cumulative GDD (°Cd)</text>
+  <rect x="148" y="-5" width="11" height="10" rx="2" fill="rgba(234, 88, 12, 0.55)"/>
+  <text x="164" y="3.5" class="leg">Daily GDD (°Cd/day)</text>
+</g>
+
+<g id="grid">
+  {"".join(y_grid_parts)}
+  {"".join(month_svg_parts)}
+  <line x1="{pl}" y1="{pt + ph}" x2="{pl + pw}" y2="{pt + ph}" class="axis"/>
+</g>
+
+<text x="16" y="{pt + ph / 2:.1f}" text-anchor="middle" transform="rotate(-90 16 {pt + ph / 2:.1f})" class="ax-title">Cumulative °Cd</text>
+<text x="{w - 14}" y="{pt + ph / 2:.1f}" text-anchor="middle" transform="rotate(90 {w - 14} {pt + ph / 2:.1f})" class="ax-title">Daily °Cd</text>
+
+{f'<path class="bars" d="{bars_d}"/>' if bars_d else ''}
+{f'<path class="area" d="{area_d}"/>' if area_d else ''}
+{f'<path class="curve" d="{line_d}"/>' if line_d else ''}
+{end_marker_svg}
+
+<g id="hit-area">{"".join(monthly_tips)}</g>
+
+<g id="hover-layer" display="none" style="pointer-events:none">
+  <line id="xhair" x1="{pl}" y1="{pt}" x2="{pl}" y2="{pt + ph}" class="xhair"/>
+  <circle id="xdot" cx="{pl}" cy="{pt + ph}" r="4.5" fill="#15803d" stroke="#ffffff" stroke-width="1.8"/>
+  <g id="tip" transform="translate({pl + 10}, {pt + 8})">
+    <rect width="168" height="68" rx="6" ry="6" class="tip-box"/>
+    <text id="tip-date" x="10" y="17" class="tip-h"></text>
+    <text id="tip-cum" x="10" y="34" class="tip-r"></text>
+    <text id="tip-day" x="10" y="48" class="tip-r"></text>
+    <text id="tip-tmp" x="10" y="62" class="tip-r"></text>
+  </g>
+</g>
+
+<text x="{w - 20}" y="{h - 8}" text-anchor="end" class="ax-lbl">hamk-uas.github.io/mustiala-meteo · Hover or click to inspect</text>
+
+<script><![CDATA[
+(function(){{
+  var D={data_json};
+  if(!D.length)return;
+  var Y={year},N={days_in_year},PL={pl},PT={pt},PW={pw},PH={ph},MC={max_cum};
+  var M=["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+  var svg=document.documentElement,hit=document.getElementById("hit-area");
+  var hl=document.getElementById("hover-layer"),xh=document.getElementById("xhair");
+  var xd=document.getElementById("xdot"),tip=document.getElementById("tip");
+  var td=document.getElementById("tip-date"),tc=document.getElementById("tip-cum");
+  var ty=document.getElementById("tip-day"),tt=document.getElementById("tip-tmp");
+  var pinned=false;
+  function fmtDate(idx){{var d=new Date(Date.UTC(Y,0,1+idx));return d.getUTCDate()+" "+M[d.getUTCMonth()]+" "+Y;}}
+  function nearest(dayF){{
+    var lo=0,hi=D.length-1;
+    while(lo<hi){{var mid=(lo+hi)>>1;if(D[mid][0]<dayF)lo=mid+1;else hi=mid;}}
+    if(lo>0&&Math.abs(D[lo-1][0]-dayF)<Math.abs(D[lo][0]-dayF))return D[lo-1];
+    return D[lo];
+  }}
+  function show(e){{
+    var b=svg.getBoundingClientRect();
+    if(!b.width)return;
+    var cx=(e.touches?e.touches[0].clientX:e.clientX);
+    var sx=((cx-b.left)/b.width)*{w};
+    var dayF=Math.max(0,Math.min(N-1,((sx-PL)/PW)*(N-1)));
+    var r=nearest(dayF);
+    var x=PL+(r[0]/(N-1))*PW,y=PT+PH-(r[3]/MC)*PH;
+    xh.setAttribute("x1",x.toFixed(1));xh.setAttribute("x2",x.toFixed(1));
+    xd.setAttribute("cx",x.toFixed(1));xd.setAttribute("cy",y.toFixed(1));
+    td.textContent=fmtDate(r[0])+(pinned?" (pinned)":"");
+    tc.textContent="Cumulative: "+r[3].toFixed(1)+" °Cd";
+    ty.textContent="Daily GDD: +"+r[2].toFixed(1)+" °Cd";
+    tt.textContent="Mean temp: "+r[1].toFixed(1)+" °C";
+    var tx=x+12;if(tx+170>PL+PW)tx=x-180;
+    var tyPos=Math.max(PT+4,Math.min(PT+PH-72,y-34));
+    tip.setAttribute("transform","translate("+tx.toFixed(1)+","+tyPos.toFixed(1)+")");
+    hl.setAttribute("display","inline");
+  }}
+  hit.addEventListener("pointermove",function(e){{if(!pinned)show(e);}});
+  hit.addEventListener("mousemove",function(e){{if(!pinned)show(e);}});
+  hit.addEventListener("pointerleave",function(){{if(!pinned)hl.setAttribute("display","none");}});
+  hit.addEventListener("mouseleave",function(){{if(!pinned)hl.setAttribute("display","none");}});
+  hit.addEventListener("click",function(e){{pinned=!pinned;show(e);}});
+}})();
+]]></script>
+</svg>
+'''
+
+
+def write_gdd_svg(data_dir: Path, updated_utc: datetime) -> Path:
+    local_year = updated_utc.astimezone(ZoneInfo(STATION_LOCATION["timezone"])).year
+    parquet_path = data_dir / f"hourly_{local_year}.parquet"
+    if not parquet_path.exists():
+        parquet_files = sorted(data_dir.glob("hourly_*.parquet"))
+        if parquet_files:
+            parquet_path = parquet_files[-1]
+            try:
+                local_year = int(parquet_path.stem.split("_", 1)[1])
+            except (IndexError, ValueError):
+                pass
+
+    df = read_yearly_parquet(parquet_path) if parquet_path.exists() else empty_hourly_dataframe()
+    series = compute_yearly_gdd_series(
+        df,
+        year=local_year,
+        base_c=5.0,
+        tz_name=STATION_LOCATION["timezone"],
+    )
+    svg_text = generate_gdd_svg(series, updated_utc=updated_utc)
+    target = data_dir / "gdd_current.svg"
+    target.write_text(svg_text, encoding="utf-8")
+    return target
 
 
 def compute_current_year_gdd(data_dir: Path, updated_utc: datetime) -> dict[str, Any]:
@@ -740,6 +1093,7 @@ def write_manifest_json(data_dir: Path, updated_utc: datetime) -> Path:
         "timestamp_convention": TIMESTAMP_CONVENTION,
         "units": UNITS_METADATA,
         "last_updated_utc": to_iso_utc(updated_utc),
+        "gdd_svg": "gdd_current.svg" if (data_dir / "gdd_current.svg").exists() else None,
         "files": files_meta,
     }
     target = data_dir / "manifest.json"
@@ -840,6 +1194,7 @@ def run_sync(
     hourly_df = build_hourly_dataframe(outdoor_data, rain_data, wind_data, pressure_data)
     updated_years = merge_into_yearly_parquets(hourly_df, data_dir, replace_all=backfill)
     write_latest_json(data_dir, current_snapshot, now)
+    write_gdd_svg(data_dir, now)
     write_manifest_json(data_dir, now)
 
     summary = {

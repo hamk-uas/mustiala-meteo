@@ -659,6 +659,14 @@ function renderDownloadsAndSnippet(manifest) {
     list.appendChild(li);
   }
 
+  const gddSvgPath = manifest?.gdd_svg || "gdd_current.svg";
+  const svgLi = document.createElement("li");
+  svgLi.innerHTML = `
+    <a href="./data/${gddSvgPath}" target="_blank" rel="noopener">${gddSvgPath}</a>
+    <span class="file-meta">${tr.gddSvgLabel}</span>
+  `;
+  list.appendChild(svgLi);
+
   const latestFile = files[0]?.path || "hourly_2026.parquet";
   const snippet = `import pandas as pd\ndf = pd.read_parquet("${baseUrl}${latestFile}")\nprint(df.tail())`;
   document.getElementById("python-snippet").textContent = snippet;

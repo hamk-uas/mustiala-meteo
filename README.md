@@ -63,6 +63,24 @@ for f in manifest["files"]:
     print(f["year"], f["path"], f["rows"], "rows")
 ```
 
+### Embeddable Cumulative GDD SVG Chart
+
+An auto-updated, self-contained SVG of the current year's Cumulative GDD (base +5 °C) is published at:
+
+- **URL:** `https://hamk-uas.github.io/mustiala-meteo/data/gdd_current.svg`
+
+**Interactive embed (HTML — crosshair hover + click-to-pin tooltip):**
+```html
+<object type="image/svg+xml" data="https://hamk-uas.github.io/mustiala-meteo/data/gdd_current.svg" width="880" height="340">
+  <img src="https://hamk-uas.github.io/mustiala-meteo/data/gdd_current.svg" alt="Mustiala Cumulative GDD" />
+</object>
+```
+
+**Static embed (Markdown / README / Notion / Moodle):**
+```markdown
+![Mustiala Cumulative GDD](https://hamk-uas.github.io/mustiala-meteo/data/gdd_current.svg)
+```
+
 ---
 
 ## GitHub Setup Checklist
