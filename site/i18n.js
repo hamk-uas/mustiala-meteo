@@ -121,8 +121,8 @@ export const TRANSLATIONS = {
       ],
     ],
     monthsShort: [
-      "Tammi", "Helmi", "Maalis", "Huhti", "Touko", "Kesä",
-      "Heinä", "Elo", "Syys", "Loka", "Marras", "Joulu",
+      "Tam", "Hel", "Maa", "Huh", "Tou", "Kes",
+      "Hei", "Elo", "Syy", "Lok", "Mar", "Jou",
     ],
     errLatestMissing: (status) =>
       `Tiedostoa latest.json ei löytynyt (HTTP ${status}). Aja GitHub Actions -synkronointi arkiston alustamiseksi.`,

@@ -83,22 +83,45 @@ function formatHelsinkiDateTime(dateInput) {
   }).format(d);
 }
 
-function formatAxisLabel(dateObj, spanDays) {
-  if (spanDays <= 4) {
-    return new Intl.DateTimeFormat(t().locale, {
+function formatAxisDateShort(dateObj) {
+  if (state.lang === "fi") {
+    return new Intl.DateTimeFormat("fi-FI", {
       timeZone: HELSINKI_TZ,
-      month: "short",
       day: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-      hour12: false,
+      month: "numeric",
     }).format(dateObj);
   }
   return new Intl.DateTimeFormat(t().locale, {
     timeZone: HELSINKI_TZ,
-    month: "short",
     day: "numeric",
+    month: "short",
+  })
+    .format(dateObj)
+    .replace(/\.$/, "");
+}
+
+function formatAxisTimeShort(dateObj) {
+  return new Intl.DateTimeFormat("en-GB", {
+    timeZone: HELSINKI_TZ,
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
   }).format(dateObj);
+}
+
+function formatAxisLabel(dateObj, spanDays) {
+  if (spanDays <= 4) {
+    // Two-line tick label: [HH:mm, short date] so ticks never overlap in FI/SV/EN
+    return [formatAxisTimeShort(dateObj), formatAxisDateShort(dateObj)];
+  }
+  return formatAxisDateShort(dateObj);
+}
+
+function formatTooltipTitle(dateObj, spanDays) {
+  if (spanDays <= 4) {
+    return `${formatAxisDateShort(dateObj)} ${formatAxisTimeShort(dateObj)}`;
+  }
+  return formatAxisDateShort(dateObj);
 }
 
 function formatDayKeyLabel(dateKey) {
@@ -726,6 +749,7 @@ function destroyCharts() {
 
 function makeCommonOptions(xScaleOptions = {}) {
   const th = getChartTheme();
+  const { grid: xGridOverride, ticks: xTicksOverride, ...xRest } = xScaleOptions;
   return {
     responsive: true,
     maintainAspectRatio: false,
@@ -742,26 +766,39 @@ function makeCommonOptions(xScaleOptions = {}) {
           font: { size: 11 },
         },
       },
+      tooltip: {
+        callbacks: {
+          title(items) {
+            const lbl = items[0]?.label;
+            if (Array.isArray(lbl)) return lbl.join(" · ");
+            return lbl || "";
+          },
+        },
+      },
     },
     scales: {
       x: {
         border: { display: true, color: th.border },
         grid: {
           display: true,
+          offset: false,
           drawOnChartArea: true,
           drawTicks: true,
           tickLength: 6,
           tickColor: th.tick,
           color: th.grid,
+          ...xGridOverride,
         },
         ticks: {
           color: th.text,
-          maxTicksLimit: 8,
+          maxTicksLimit: 7,
+          autoSkipPadding: 14,
           maxRotation: 0,
           autoSkip: true,
           font: { size: 11 },
+          ...xTicksOverride,
         },
-        ...xScaleOptions,
+        ...xRest,
       },
     },
   };
@@ -1107,7 +1144,8 @@ function renderCharts(rows, rangeKey) {
   const common = makeCommonOptions({
     ticks: {
       color: th.text,
-      maxTicksLimit: is30d ? 10 : 9,
+      maxTicksLimit: is30d ? 7 : 7,
+      autoSkipPadding: 16,
       maxRotation: 0,
       autoSkip: true,
       font: { size: 11 },
