@@ -1,0 +1,48 @@
+{
+  "station_name": "Mustiala",
+  "location": {
+    "lat": 60.819092,
+    "lon": 23.771584,
+    "altitude_m": 117,
+    "timezone": "Europe/Helsinki"
+  },
+  "license_note": "Open outdoor weather data from Mustiala (HAMK). Indoor coffee-room sensors excluded.",
+  "timestamp_convention": "UTC hour-ending (matches FMI PT1H WMO convention)",
+  "units": {
+    "temp_c": "\u00b0C",
+    "humidity_pct": "%",
+    "rain_mm": "mm",
+    "wind_ms": "m/s (converted from Netatmo km/h \u00f7 3.6)",
+    "gust_ms": "m/s (converted from Netatmo km/h \u00f7 3.6)",
+    "wind_angle_deg": "degrees (0\u2013360, NaN when calm)",
+    "gust_angle_deg": "degrees (0\u2013360, NaN when calm)",
+    "pressure_hpa": "hPa (sea-level)"
+  },
+  "last_updated_utc": "2026-12-05T13:30:44Z",
+  "gdd_svg": "gdd_current.svg",
+  "gdd_svg_by_lang": {
+    "en": "gdd_current.svg",
+    "fi": "gdd_current_fi.svg",
+    "sv": "gdd_current_sv.svg"
+  },
+  "files": [
+    {
+      "year": 2024,
+      "path": "hourly_2024.parquet",
+      "rows": 4362,
+      "bytes": 54430
+    },
+    {
+      "year": 2025,
+      "path": "hourly_2025.parquet",
+      "rows": 6101,
+      "bytes": 73494
+    },
+    {
+      "year": 2026,
+      "path": "hourly_2026.parquet",
+      "rows": 8127,
+      "bytes": 96949
+    }
+  ]
+}
